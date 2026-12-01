@@ -1,0 +1,198 @@
+import { parseAmount,ledger } from './ledger.mjs';
+
+const $ = id => document.getElementById(id);
+const el = (tag, content, className) => {
+  const node = document.createElement(tag);
+  if (content != null) node.textContent = content;
+  if (className) node.className = className;
+  return node;
+};
+const icon = id => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const use = document.createElementNS(svg.namespaceURI,'use');
+  svg.setAttribute('aria-hidden','true'); use.setAttribute('href','#' + id); svg.append(use); return svg;
+};
+const dateFormat = new Intl.DateTimeFormat('en-PK',{day:'numeric',month:'short',timeZone:'UTC'});
+const monthFormat = new Intl.DateTimeFormat('en-PK',{month:'long',year:'numeric',timeZone:'UTC'});
+const fmt = new Intl.NumberFormat('en-PK',{style:'currency',currency:'PKR',minimumFractionDigits:0,maximumFractionDigits:2});
+const fmtMoney = cents => fmt.format(cents / 100);
+const iso = d => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+const today = new Date(), current = iso(today).slice(0,7);
+const category = {Groceries:'bag',Utilities:'bolt',Dining:'meal',Transport:'wallet',Other:'receipt'};
+const views = [['overview','Overview','grid'],['expenses','Expenses','receipt'],['balances','Balances','people'],['settlements','Settlements','wallet']];
+const emptyGroup = () => ({id:'',name:'Your groups',description:'',members:[],expenses:[],settlements:[]});
+let groups = [], group = emptyGroup(), actor = '', month = current, openForm, toastTimer;
+let live = null, liveName = '', busy = false;
+const entryButton = name => document.querySelector('[data-open="'+name+'"]');
+const emptyNotice = 'Create a group for your shared expenses, or join one using an invitation.';
+
+async function request(action,data = {}) {
+  const {data:answer,error}=await live.rpc('tabwoven_ledger',{p_action:action,p_data:data});
+  if(error) {
+    if (['42501','P0001'].includes(error.code)) throw new Error(error.message);
+    throw new Error('The ledger request could not be completed. Please check your connection and refresh.');
+  }
+  return answer;
+}
+async function selectGroup(groupId,period = month) {
+  const selected=groups.find(g=>g.id===groupId);
+  if(!selected){group=emptyGroup();render();return;}
+  const result=await request('month',{group_id:groupId,month:period});
+  group={...selected,...result,description:'Shared ledger'};month=period;render();
+}
+async function loadGroups(preferred) {
+  const account=await request('groups');
+  actor=account.viewer;liveName=account.username;groups=account.groups;
+  await selectGroup(preferred && groups.some(g=>g.id===preferred) ? preferred : groups[0]?.id);
+}
+export async function activateLedger(client, inviteCode) {
+  live=client;
+  await loadGroups();
+  $('account').hidden=true;$('ledger-shell').hidden=false;$('ledger-skip').hidden=false;
+  $('ledger-signout').hidden=false;$('signed-in-user').textContent='@'+liveName;
+  if(inviteCode) startForm('join',inviteCode);
+}
+async function guard(operation) {
+  if(busy)return;
+  busy=true;
+  try{await operation();}catch(error){announce(error.message);render();}finally{busy=false;}
+}
+const member = person => group.members.find(p => p.id === person);
+function options(node, entries, selected) {
+  node.replaceChildren(...entries.map(([value,label]) => new Option(label,value,false,value === selected)));
+}
+function announce(message) {
+  $('status').textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('status').textContent = '',4500);
+}
+for (const nav of document.querySelectorAll('[data-navigation]')) for(const [anchor,label,picture] of views) {
+  const link=el('a');link.href='#'+anchor;link.dataset.view=anchor;link.append(icon(picture),el('span',label));nav.append(link);
+}
+function navState() {
+  const anchor = location.hash.slice(1);
+  const [view,label] = views.find(([value])=>value===anchor) ?? views[0];
+  $('crumb').textContent=label;
+  for(const link of document.querySelectorAll('[data-view]')) {
+    if(link.dataset.view===view) link.setAttribute('aria-current','location'); else link.removeAttribute('aria-current');
+  }
+}
+window.addEventListener('hashchange',navState); navState();
+const months = Array.from({length:24},(_,i)=>iso(new Date(today.getFullYear(),today.getMonth()-i,1)).slice(0,7));
+function row(list,{mark,title,details,amount,tone}) {
+  const li=el('li'), graphic=el('span',null,'avatar'), copy=el('div',null,'row-text');
+  graphic.setAttribute('aria-hidden','true');
+  if (mark.length <= 2) graphic.textContent=mark; else graphic.append(icon(mark));
+  copy.append(el('strong',title),el('small',details));
+  li.append(graphic,copy,el('strong',amount,'money '+(tone??'')));list.append(li);return li;
+}
+function entries(listId,data,empty,add) {
+  const list=$(listId);list.replaceChildren();
+  if(!data.length) list.append(el('li',empty,'empty')); else for(const entry of data) add(list,entry);
+}
+function render() {
+  const {balances,expenses,settlements,spending}=ledger(group,month), value=balances.get(actor);
+  const absent=!group.id;
+  $('workspace-notice').hidden=!absent;$('workspace-notice').textContent=absent?emptyNotice:'';
+  $('month-summary').hidden=absent;$('ledger-details').hidden=absent;
+  entryButton('expense').hidden=absent;entryButton('join').hidden=!live;entryButton('invite').hidden=!live||!group.owner;
+  $('refresh-ledger').hidden=!live||absent;
+  $('group-name').textContent=group.name;
+  $('group-info').textContent=absent?'Start a ledger with your friends.':group.description+' · '+group.members.length+(group.members.length===1?' member':' members');
+  for (const select of [$('group'),$('mobile-group')]){options(select,groups.map(g=>[g.id,g.name]),group.id);select.disabled=absent;}
+  if(absent)return;
+  const dates=[...new Set([...months,month])].sort().reverse();
+  options($('month'),dates.map(key=>[key,monthFormat.format(new Date(key+'-01'))]),month);
+  $('balance-total').textContent=fmtMoney(Math.abs(value));
+  $('balance-caption').textContent=value>0?'The group owes you':value<0?'You owe the group':'You’re settled up for this month';
+  $('spending').textContent=fmtMoney(spending);$('count').textContent=expenses.length;
+  $('activity-count').textContent=expenses.length+(expenses.length===1?' entry':' entries');
+  document.querySelector('[data-open="settlement"]').disabled=group.members.length<2;
+  entries('expense-list',[...expenses].reverse().sort((a,b)=>b.date.localeCompare(a.date)),'No expenses this month.',(list,e)=>row(list,{mark:category[e.category],title:e.title,details:dateFormat.format(new Date(e.date))+' · '+member(e.payer).name+' · '+e.participants.length+' sharing',amount:fmtMoney(e.amount)}));
+  entries('balance-list',group.members,'No members.',(list,p)=>{const amount=balances.get(p.id);row(list,{mark:p.initials,title:p.name+(p.id===actor?' (you)':''),details:amount>0?'Is owed':amount<0?'Owes the group':'Settled',amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});});
+  entries('settlement-list',[...settlements].reverse(),'No settlement requests this month.',(list,s)=>{
+    const label={pending:'Awaiting confirmation',confirmed:'Confirmed',declined:'Declined'}[s.status];
+    const li=row(list,{mark:'wallet',title:member(s.from).name+' → '+member(s.to).name,details:s.method+' · '+label,amount:fmtMoney(s.amount),tone:s.status==='pending'?'pending':''});
+    if(s.status==='pending'&&s.to===actor) {
+      const actions=el('div',null,'row-actions');
+      for(const [decision,label,style] of [['confirmed','Confirm payment','primary'],['declined','Decline','outline']]) {
+        const button=el('button',label,'button '+style);button.type='button';
+        button.addEventListener('click',()=>guard(async ()=>{
+          await request('respond',{group_id:group.id,id:s.id,decision});
+          await selectGroup(group.id);
+          render();$('settlements').focus();announce(decision==='confirmed'?'Payment confirmed. This month’s balances are updated.':'Payment declined. Balances did not change.');
+        }));actions.append(button);
+      }li.append(actions);
+    }
+  });
+}
+function field(label,control){const node=el('label',label);node.append(control);return node;}
+function input(name,type,props={}){return Object.assign(el('input'),{name,type,required:true},props);}
+function select(name,items){const node=Object.assign(el('select'),{name,required:true});options(node,items,items[0]?.[0]);return node;}
+function startForm(form,prefill='') {
+  if(busy||!live)return;
+  openForm=form;$('error').textContent='';const fields=$('fields');fields.replaceChildren();
+  $('save-entry').hidden=false;
+  const amount=field('Amount (PKR)',input('amount','text',{inputMode:'decimal',placeholder:'0.00',maxLength:11}));
+  if(form==='group'){
+    $('dialog-title').textContent='Create a group';$('save-entry').textContent='Create group';
+    fields.append(field('Group name',input('title','text',{maxLength:64})),el('p','You’ll be the group owner and can invite people to join.','muted'));
+  }else if(form==='join'){
+    $('dialog-title').textContent='Join a group';$('save-entry').textContent='Join group';
+    fields.append(field('Invitation link or code',input('invite','text',{value:prefill,maxLength:400})),el('p','Ask the group owner for a current invitation.','muted'));
+  }else if(form==='invite'){
+    $('dialog-title').textContent='Invite a member';$('save-entry').textContent='Generate invitation';
+    fields.append(el('p','Create a link for one person. It expires after seven days or after they join.','muted'));
+  }else if(form==='expense'){
+    $('dialog-title').textContent='Add an expense';$('save-entry').textContent='Save expense';
+    const split=el('fieldset');split.append(el('legend','Share with'));
+    for(const p of group.members){const label=el('label');label.append(input('share','checkbox',{required:false,checked:true,value:p.id}),document.createTextNode(p.name));split.append(label);}
+    fields.append(field('Expense name',input('title','text',{maxLength:80})),amount,field('Category',select('category',Object.keys(category).map(c=>[c,c]))),field('Expense date',input('date','date',{value:month===current?iso(today):month+'-01',min:'2000-01-01',max:'2100-12-31'})),split);
+  }else{
+    if(group.members.length<2)return;
+    $('dialog-title').textContent='Record a payment';$('save-entry').textContent='Send for confirmation';
+    fields.append(field('Recipient',select('to',group.members.filter(p=>p.id!==actor).map(p=>[p.id,p.name]))),amount,field('Payment method',select('method',[['Cash','Cash'],['Online','Online']])),el('p','Applies to '+monthFormat.format(new Date(month+'-01'))+' only.','muted'));
+  }$('dialog').showModal();
+}
+$('entry-form').addEventListener('submit',async event=>{
+  event.preventDefault();if(busy||!live)return;const data=new FormData(event.target);busy=true;$('save-entry').disabled=true;
+  try{
+    if(openForm==='group'){
+      const name=String(data.get('title')).trim();if(!name)throw new Error('Enter a group name.');
+      const result=await request('create_group',{name});await loadGroups(result.group_id);announce('Group created.');
+    }else if(openForm==='join'){
+      let code=String(data.get('invite')).trim();
+      if(!/^[a-f0-9]{64}$/i.test(code)) {try {code=new URLSearchParams(new URL(code).hash.slice(1)).get('invite')??'';}catch{code='';}}
+      const result=await request('join',{code});sessionStorage.removeItem('splitgrove-invite');await loadGroups(result.group_id);announce('You joined the group.');
+    }else if(openForm==='invite'){
+      const {code}=await request('invite',{group_id:group.id});
+      const link=new URL(location.pathname,location.origin);link.hash='invite='+code;
+      const control=input('generated','text',{value:link.href,readOnly:true,required:false});const copy=el('button','Copy invitation','button outline');copy.type='button';
+      copy.onclick=async()=>{try{await navigator.clipboard.writeText(link.href);copy.textContent='Copied';}catch{control.focus();control.select();}};
+      $('fields').replaceChildren(field('One-use invitation link',control),copy,el('p','Share this link privately with the person you want to invite.','muted'));$('save-entry').hidden=true;control.focus();control.select();return;
+    }else if(openForm==='expense'){
+      const title=String(data.get('title')).trim(), participants=data.getAll('share'), date=data.get('date');
+      if(!title||!participants.length)throw new Error('Enter a name and choose at least one participant.');
+      if(participants.some(person=>!member(person))||!Object.hasOwn(category,data.get('category'))||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('Check the category, date and participants.');
+      const expense={title,amount:parseAmount(data.get('amount')),category:data.get('category'),participants,date};
+      if(expense.amount>1000000000)throw new Error('Enter an amount of up to PKR 10,000,000.');
+      await request('expense',{group_id:group.id,...expense});await selectGroup(group.id,date.slice(0,7));announce('Expense saved.');
+    }else{
+      const to=data.get('to'),method=data.get('method');if(to===actor||!member(to)||!['Cash','Online'].includes(method))throw new Error('Choose a recipient and payment method.');
+      const amount=parseAmount(data.get('amount'));
+      if(amount>1000000000)throw new Error('Enter an amount of up to PKR 10,000,000.');
+      await request('payment',{group_id:group.id,recipient:to,amount,method,month});await selectGroup(group.id);
+      announce('Request recorded. Balances stay unchanged until confirmed.');
+    }
+    $('dialog').close();render();
+  }catch(err){$('error').textContent=err.message;}finally{busy=false;$('save-entry').disabled=false;}
+});
+$('close-dialog').addEventListener('click',()=>$('dialog').close());
+for(const button of document.querySelectorAll('[data-open]')) button.addEventListener('click',()=>startForm(button.dataset.open));
+for(const node of [$('group'),$('mobile-group')]) node.addEventListener('change',event=>{
+  if(!live||busy){render();return;}
+  const next=event.target.value;void guard(()=>selectGroup(next));
+});
+$('month').addEventListener('change',event=>{if(!live||busy){render();return;}const next=event.target.value;void guard(()=>selectGroup(group.id,next));});
+$('refresh-ledger').addEventListener('click',()=>guard(async()=>{await loadGroups(group.id);announce('Ledger refreshed.');}));
+render();

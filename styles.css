@@ -107,6 +107,11 @@ h2{font:400 clamp(1.4rem,2.45vw,1.85rem)/1.12 var(--serif);letter-spacing:-.035e
 .avatar.mini{width:29px;height:29px}
 .positive{color:var(--good)}.negative{color:var(--bad)}.pending{color:var(--warm)}
 .settlement-note{margin-bottom:.65rem}
+.settlement-controls{margin:.85rem 0 .55rem}
+.expense-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.45rem}
+button.danger{background:var(--surface);border-color:var(--bad);color:var(--bad)}
+button.danger:not(:disabled):hover{background:var(--tint)}
+#dialog-cancel{justify-self:start}
 .expense-history-link{margin-top:.65rem}
 .history-controls{display:flex;align-items:end;flex-wrap:wrap;gap:.65rem}
 .history-controls label{display:grid;gap:.25rem;font-size:.875rem;font-weight:680;min-width:0}

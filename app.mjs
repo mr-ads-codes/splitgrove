@@ -1,5 +1,6 @@
 import { parseAmount,ledger } from './ledger.mjs';
-import { expenseStatement, historyPageSize, newestExpenses, readExpenseHistory, recentExpenseLimit, statementFilename, statementMonths } from './expense-history.mjs';
+import { historyPageSize, newestExpenses, readExpenseHistory, recentExpenseLimit, statementFilename, statementMonths } from './expense-history.mjs?v=5';
+import { expenseStatementPdf } from './expense-statement-pdf.mjs';
 
 const $ = id => document.getElementById(id);
 const el = (tag, content, className) => {
@@ -26,12 +27,12 @@ const views = [['overview','Overview','grid'],['expenses','Expenses','receipt'],
 const emptyGroup = () => ({id:'',name:'Your groups',description:'',members:[],expenses:[],settlements:[]});
 let groups = [], group = emptyGroup(), actor = '', month = current, openForm, toastTimer;
 let live = null, liveName = '', busy = false;
-let activeView = 'overview', historyState = null;
+let activeView = 'overview', historyState = null, exportBusy = false, expenseDraft = null;
 const entryButton = name => document.querySelector('[data-open="'+name+'"]');
 const emptyNotice = 'Create a group for your shared expenses, or join one using an invitation.';
 
-async function request(action,data = {}) {
-  const {data:answer,error}=await live.rpc('tabwoven_ledger',{p_action:action,p_data:data});
+async function request(action,data = {},endpoint = 'tabwoven_ledger') {
+  const {data:answer,error}=await live.rpc(endpoint,{p_action:action,p_data:data});
   if(error) {
     if (['42501','P0001'].includes(error.code)) throw new Error(error.message);
     throw new Error('The ledger request could not be completed. Please check your connection and refresh.');
@@ -76,14 +77,14 @@ for (const nav of document.querySelectorAll('[data-navigation]')) for(const [anc
 function navState(event) {
   const anchor = location.hash.slice(1);
   const [view,label] = views.find(([value])=>value===anchor) ?? views[0];
-  const wasHistory = activeView === 'expenses';
+  const separate = ['expenses','settlements'].includes(activeView) || ['expenses','settlements'].includes(view);
   activeView = view;
   $('crumb').textContent=label;
   for(const link of document.querySelectorAll('[data-view]')) {
     if(link.dataset.view===view) link.setAttribute('aria-current','location'); else link.removeAttribute('aria-current');
   }
   displayLedgerView();
-  if (event && (wasHistory || view === 'expenses') && group.id && !$('ledger-shell').hidden) $(view)?.focus();
+  if (event && separate && group.id && !$('ledger-shell').hidden) $(view)?.focus();
 }
 window.addEventListener('hashchange',navState);
 const months = Array.from({length:24},(_,i)=>iso(new Date(today.getFullYear(),today.getMonth()-i,1)).slice(0,7));
@@ -100,9 +101,11 @@ function entries(listId,data,empty,add) {
 }
 function displayLedgerView() {
   const historyVisible = Boolean(group.id) && activeView === 'expenses';
-  $('month-summary').hidden = !group.id || historyVisible;
-  $('ledger-details').hidden = !group.id || historyVisible;
+  const settlementsVisible = Boolean(group.id) && activeView === 'settlements';
+  $('month-summary').hidden = !group.id || historyVisible || settlementsVisible;
+  $('ledger-details').hidden = !group.id || historyVisible || settlementsVisible;
   $('expenses').hidden = !historyVisible;
+  $('settlements').hidden = !settlementsVisible;
   if (historyVisible) renderHistory();
 }
 function detailPair(label, detail) {
@@ -111,6 +114,18 @@ function detailPair(label, detail) {
   return node;
 }
 const memberLabel = id => member(id)?.name ?? 'Former member';
+function expenseActions(listItem,expense) {
+  if (expense.payer!==actor) return;
+  const controls=el('div',null,'expense-actions');
+  const groupId=group.id;
+  for (const [type,label] of [['edit','Edit'],['remove','Remove']]) {
+    const button=el('button',label,'button outline');
+    button.type='button';button.setAttribute('aria-label',label+' expense: '+expense.title);
+    button.addEventListener('click',()=>{if(group.id===groupId)startForm(type+'-expense',expense);});
+    controls.append(button);
+  }
+  listItem.append(controls);
+}
 function detailedExpense(list,e) {
   const li=el('li',null,'history-row');
   const summary=el('div');
@@ -120,6 +135,7 @@ function detailedExpense(list,e) {
   const details=el('dl',null,'history-meta');
   details.append(detailPair('Paid by',memberLabel(e.payer)),detailPair('Shared with',e.participants.map(memberLabel).join(', ')));
   li.append(summary,details,el('strong',fmtMoney(e.amount),'money'));
+  expenseActions(li,e);
   list.append(li);
 }
 function renderHistory() {
@@ -148,7 +164,7 @@ function renderHistory() {
   }
   const {rows,error,limit} = historyState;
   $('history-list').setAttribute('aria-busy',String(!rows&&!error));
-  $('download-statement').disabled = !rows?.length;
+  $('download-statement').disabled = exportBusy || !rows?.length;
   $('retry-history').hidden = !error;
   $('more-expenses').hidden = !rows || rows.length<=limit;
   if (!rows) {
@@ -164,16 +180,27 @@ function renderHistory() {
   for (const e of rows.slice(0,limit)) detailedExpense(visible,e);
   $('history-list').replaceChildren(visible);
 }
-function downloadStatement() {
+async function downloadStatement() {
   const state = historyState;
-  if (busy || activeView!=='expenses' || state?.group!==group || !state.rows?.length) return;
-  const blob = new Blob([expenseStatement(state.rows,group.name,memberLabel)],{type:'text/csv;charset=utf-8'});
-  const href = URL.createObjectURL(blob);
-  const link = el('a');
-  link.href=href;link.download=statementFilename(group.name,state.dates);
-  document.body.append(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(href),30000);
-  announce('Expense statement download started.');
+  if (busy || exportBusy || activeView!=='expenses' || state?.group!==group || !state.rows?.length) return;
+  exportBusy=true;
+  const button=$('download-statement');
+  button.disabled=true;button.textContent='Preparing PDF…';
+  try {
+    const names = new Map(group.members.map(person=>[person.id,person.name]));
+    const blob=await expenseStatementPdf({rows:state.rows,groupName:state.group.name,dates:state.dates,memberLabel:id=>names.get(id)??'Former member'});
+    if (state!==historyState || state.group!==group || activeView!=='expenses' || busy) return;
+    const href=URL.createObjectURL(blob), link=el('a');
+    link.href=href;link.download=statementFilename(group.name,state.dates,'pdf');
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(href),30000);
+    announce('Expense statement download started.');
+  } catch {
+    if (state===historyState && activeView==='expenses') announce('Could not create the PDF statement. Please try again.');
+  } finally {
+    exportBusy=false;button.textContent='Download statement (PDF)';
+    button.disabled=!historyState?.rows?.length || historyState?.group!==group;
+  }
 }
 function render() {
   const {balances,expenses,settlements,spending}=ledger(group,month), value=balances.get(actor);
@@ -186,7 +213,7 @@ function render() {
   for (const select of [$('group'),$('mobile-group')]){options(select,groups.map(g=>[g.id,g.name]),group.id);select.disabled=absent;}
   if(absent){historyState=null;displayLedgerView();return;}
   const dates=[...new Set([...months,month])].sort().reverse();
-  for (const node of [$('month'),$('history-month')]) options(node,dates.map(key=>[key,monthLabel(key)]),month);
+  for (const node of [$('month'),$('history-month'),$('settlement-month')]) options(node,dates.map(key=>[key,monthLabel(key)]),month);
   displayLedgerView();
   $('balance-total').textContent=fmtMoney(Math.abs(value));
   $('balance-caption').textContent=value>0?'The group owes you':value<0?'You owe the group':'You’re settled up for this month';
@@ -194,7 +221,10 @@ function render() {
   const recent = newestExpenses(expenses).slice(0,recentExpenseLimit);
   $('activity-count').textContent=expenses.length>recent.length ? recent.length+' of '+expenses.length : recent.length+(recent.length===1?' entry':' entries');
   document.querySelector('[data-open="settlement"]').disabled=group.members.length<2;
-  entries('expense-list',recent,'No expenses this month.',(list,e)=>row(list,{mark:category[e.category],title:e.title,details:dateFormat.format(new Date(e.date))+' · '+memberLabel(e.payer)+' · '+e.participants.length+' sharing',amount:fmtMoney(e.amount)}));
+  entries('expense-list',recent,'No expenses this month.',(list,e)=>{
+    const li=row(list,{mark:category[e.category],title:e.title,details:dateFormat.format(new Date(e.date))+' · '+memberLabel(e.payer)+' · '+e.participants.length+' sharing',amount:fmtMoney(e.amount)});
+    expenseActions(li,e);
+  });
   entries('balance-list',group.members,'No members.',(list,p)=>{const amount=balances.get(p.id);row(list,{mark:p.initials,title:p.name+(p.id===actor?' (you)':''),details:amount>0?'Is owed':amount<0?'Owes the group':'Settled',amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});});
   entries('settlement-list',[...settlements].reverse(),'No settlement requests this month.',(list,s)=>{
     const label={pending:'Awaiting confirmation',confirmed:'Confirmed',declined:'Declined'}[s.status];
@@ -217,9 +247,13 @@ function input(name,type,props={}){return Object.assign(el('input'),{name,type,r
 function select(name,items){const node=Object.assign(el('select'),{name,required:true});options(node,items,items[0]?.[0]);return node;}
 function startForm(form,prefill='') {
   if(busy||!live)return;
+  const isEdit=form==='edit-expense', isRemove=form==='remove-expense';
+  if ((isEdit||isRemove) && (!prefill?.id || prefill.payer!==actor || !group.id)) return;
+  expenseDraft = isEdit||isRemove ? {groupId:group.id,expense:prefill} : null;
   openForm=form;$('error').textContent='';const fields=$('fields');fields.replaceChildren();
-  $('save-entry').hidden=false;
-  const amount=field('Amount (PKR)',input('amount','text',{inputMode:'decimal',placeholder:'0.00',maxLength:11}));
+  $('save-entry').hidden=false;$('save-entry').className='button '+(isRemove?'danger':'primary');
+  $('dialog-cancel').hidden=!isRemove;
+  const amount=field('Amount (PKR)',input('amount','text',{inputMode:'decimal',placeholder:'0.00',maxLength:11,value:isEdit?(prefill.amount/100).toFixed(2):''}));
   if(form==='group'){
     $('dialog-title').textContent='Create a group';$('save-entry').textContent='Create group';
     fields.append(field('Group name',input('title','text',{maxLength:64})),el('p','You’ll be the group owner and can invite people to join.','muted'));
@@ -229,16 +263,35 @@ function startForm(form,prefill='') {
   }else if(form==='invite'){
     $('dialog-title').textContent='Invite a member';$('save-entry').textContent='Generate invitation';
     fields.append(el('p','Create a link for one person. It expires after seven days or after they join.','muted'));
-  }else if(form==='expense'){
-    $('dialog-title').textContent='Add an expense';$('save-entry').textContent='Save expense';
+  }else if(isRemove){
+    $('dialog-title').textContent='Remove expense?';$('save-entry').textContent='Remove expense';
+    fields.append(el('p','“'+prefill.title+'” will be removed from this group. Its month’s balances will be recalculated. This cannot be undone.'));
+  }else if(form==='expense' || isEdit){
+    $('dialog-title').textContent=isEdit?'Edit expense':'Add an expense';$('save-entry').textContent=isEdit?'Save changes':'Save expense';
     const split=el('fieldset');split.append(el('legend','Share with'));
-    for(const p of group.members){const label=el('label');label.append(input('share','checkbox',{required:false,checked:true,value:p.id}),document.createTextNode(p.name));split.append(label);}
-    fields.append(field('Expense name',input('title','text',{maxLength:80})),amount,field('Category',select('category',Object.keys(category).map(c=>[c,c]))),field('Expense date',input('date','date',{value:month===current?iso(today):month+'-01',min:'2000-01-01',max:'2100-12-31'})),split);
+    for(const p of group.members){const label=el('label');label.append(input('share','checkbox',{required:false,checked:!isEdit||prefill.participants.includes(p.id),value:p.id}),document.createTextNode(p.name));split.append(label);}
+    const categoryField=select('category',Object.keys(category).map(c=>[c,c]));
+    if(isEdit)categoryField.value=prefill.category;
+    fields.append(field('Expense name',input('title','text',{maxLength:80,value:isEdit?prefill.title:''})),amount,field('Category',categoryField),field('Expense date',input('date','date',{value:isEdit?prefill.date:month===current?iso(today):month+'-01',min:'2000-01-01',max:'2100-12-31'})),split);
   }else{
     if(group.members.length<2)return;
     $('dialog-title').textContent='Record a payment';$('save-entry').textContent='Send for confirmation';
     fields.append(field('Recipient',select('to',group.members.filter(p=>p.id!==actor).map(p=>[p.id,p.name]))),amount,field('Payment method',select('method',[['Cash','Cash'],['Online','Online']])),el('p','Applies to '+monthFormat.format(new Date(month+'-01'))+' only.','muted'));
   }$('dialog').showModal();
+  if(isRemove)$('dialog-cancel').focus();
+}
+async function updateExpense(action,data,period) {
+  if (!expenseDraft || expenseDraft.groupId!==group.id || expenseDraft.expense.payer!==actor) throw new Error('Open this expense from the active group.');
+  await request(action,{...data,group_id:expenseDraft.groupId,id:expenseDraft.expense.id},'splitgrove_expense_change');
+  try {await selectGroup(group.id,period);}
+  catch {
+    historyState=null;
+    $('dialog').close();
+    announce('Expense '+(action==='edit'?'updated':'removed')+'. Refresh to see the updated ledger.');
+    return;
+  }
+  $('dialog').close();
+  announce(action==='edit'?'Expense updated.':'Expense removed.');
 }
 $('entry-form').addEventListener('submit',async event=>{
   event.preventDefault();if(busy||!live)return;const data=new FormData(event.target);busy=true;$('save-entry').disabled=true;
@@ -256,12 +309,18 @@ $('entry-form').addEventListener('submit',async event=>{
       const control=input('generated','text',{value:link.href,readOnly:true,required:false});const copy=el('button','Copy invitation','button outline');copy.type='button';
       copy.onclick=async()=>{try{await navigator.clipboard.writeText(link.href);copy.textContent='Copied';}catch{control.focus();control.select();}};
       $('fields').replaceChildren(field('One-use invitation link',control),copy,el('p','Share this link privately with the person you want to invite.','muted'));$('save-entry').hidden=true;control.focus();control.select();return;
-    }else if(openForm==='expense'){
+    }else if(openForm==='remove-expense'){
+      await updateExpense('remove',{},month);return;
+    }else if(openForm==='expense' || openForm==='edit-expense'){
       const title=String(data.get('title')).trim(), participants=data.getAll('share'), date=data.get('date');
       if(!title||!participants.length)throw new Error('Enter a name and choose at least one participant.');
       if(participants.some(person=>!member(person))||!Object.hasOwn(category,data.get('category'))||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('Check the category, date and participants.');
       const expense={title,amount:parseAmount(data.get('amount')),category:data.get('category'),participants,date};
       if(expense.amount>1000000000)throw new Error('Enter an amount of up to PKR 10,000,000.');
+      if(openForm==='edit-expense'){
+        const keepRange=activeView==='expenses' && $('history-period').value!=='month';
+        await updateExpense('edit',expense,keepRange?month:date.slice(0,7));return;
+      }
       await request('expense',{group_id:group.id,...expense});await selectGroup(group.id,date.slice(0,7));announce('Expense saved.');
     }else{
       const to=data.get('to'),method=data.get('method');if(to===actor||!member(to)||!['Cash','Online'].includes(method))throw new Error('Choose a recipient and payment method.');
@@ -274,12 +333,13 @@ $('entry-form').addEventListener('submit',async event=>{
   }catch(err){$('error').textContent=err.message;}finally{busy=false;$('save-entry').disabled=false;}
 });
 $('close-dialog').addEventListener('click',()=>$('dialog').close());
+$('dialog-cancel').addEventListener('click',()=>$('dialog').close());
 for(const button of document.querySelectorAll('[data-open]')) button.addEventListener('click',()=>startForm(button.dataset.open));
 for(const node of [$('group'),$('mobile-group')]) node.addEventListener('change',event=>{
   if(!live||busy){render();return;}
   const next=event.target.value;void guard(()=>selectGroup(next));
 });
-for(const node of [$('month'),$('history-month')]) node.addEventListener('change',event=>{
+for(const node of [$('month'),$('history-month'),$('settlement-month')]) node.addEventListener('change',event=>{
   if(!live||busy){render();return;}const next=event.target.value;void guard(()=>selectGroup(group.id,next));
 });
 $('history-period').addEventListener('change',displayLedgerView);

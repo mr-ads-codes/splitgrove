@@ -40,8 +40,8 @@ export function expenseStatement(rows, groupName, memberLabel) {
   return '\uFEFF'+lines.join('\r\n')+'\r\n';
 }
 
-export function statementFilename(groupName, keys) {
+export function statementFilename(groupName, keys, format='csv') {
   const name = groupName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,50);
   const period = keys.length === 1 ? keys[0] : keys[0]+'_to_'+keys.at(-1);
-  return `splitgrove-${name || 'group'}-expenses-${period}.csv`;
+  return `splitgrove-${name || 'group'}-expenses-${period}.${format==='pdf'?'pdf':'csv'}`;
 }

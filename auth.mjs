@@ -1,6 +1,6 @@
 import { authConfig } from './auth-config.mjs?v=2';
 import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
-import { activateLedger } from './app.mjs?v=4';
+import { activateLedger } from './app.mjs?v=5';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);

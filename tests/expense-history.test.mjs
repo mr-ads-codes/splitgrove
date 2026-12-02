@@ -5,10 +5,11 @@ import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import * as history from '../expense-history.mjs';
 import * as ledger from '../ledger.mjs';
+import { expenseStatementPdf } from '../expense-statement-pdf.mjs';
 
 const { statementMonths, expenseStatement, statementFilename, readExpenseHistory } = history;
 const now = new Date(2026,11,2,12);
-const sample = (date, title='Lunch') => ({date,title,amount:12345,category:'Dining',payer:'a',participants:['a','b']});
+const sample = (date, title='Lunch', payer='a') => ({id:title,date,title,amount:12345,category:'Dining',payer,participants:['a','b']});
 
 test('statements use full calendar months, including a previous year rollover',()=>{
   assert.deepEqual(statementMonths(1,now),['2026-11']);
@@ -36,6 +37,25 @@ test('CSV quotes multiline text, neutralizes formulas, and preserves exact decim
   assert.equal(statementFilename('Flat / Home',statementMonths(6,now)),'splitgrove-flat-home-expenses-2026-06_to_2026-11.csv');
 });
 
+function pdfFixtureCanvas() {
+  return {
+    getContext:()=>({scale(){},fillRect(){},fillText(){},measureText:s=>({width:s.length*5})}),
+    toBlob:callback=>callback(new Blob([Uint8Array.of(255,216,255,217)],{type:'image/jpeg'}))
+  };
+}
+
+test('PDF packaging repeats the page structure for long statements',async()=>{
+  const rows=Array.from({length:75},(_,i)=>sample('2026-11-01','Expense '+i));
+  const pdf=await expenseStatementPdf({rows,groupName:'Shared home',dates:['2026-11'],memberLabel:id=>id},pdfFixtureCanvas);
+  assert.equal(pdf.type,'application/pdf');
+  const text=await pdf.text();
+  assert.ok(text.startsWith('%PDF-1.4'));
+  const count=Number(text.match(/\/Type \/Pages \/Count (\d+)/)[1]);
+  assert.ok(count>=3);
+  assert.equal([...text.matchAll(/\/Filter \/DCTDecode/g)].length,count);
+  assert.match(text,/startxref\n\d+\n%%EOF/);
+});
+
 const appSource = (await readFile(new URL('../app.mjs',import.meta.url),'utf8'))
   .replace(/^import \{[^\n]+\} from '[^']+';\n/gm,'').replace('export async function activateLedger','async function activateLedger');
 
@@ -45,12 +65,12 @@ function node(tag) {
     append(...children) { this.children.push(...children.flatMap(x=>x?.tag==='fragment'?x.children:[x])); },
     replaceChildren(...children) { this.children=[]; this.append(...children); },
     addEventListener(type,cb) { this.listeners[type]=cb; },
-    setAttribute(){},removeAttribute(){},focus(){},remove(){},click(){}
+    setAttribute(){},removeAttribute(){},focus(){},remove(){},click(){},showModal(){},close(){}
   };
 }
 
 async function load(initialView = '#overview') {
-  const nodes=new Map(), calls=[], listeners={}, downloads=[];
+  const nodes=new Map(), calls=[], listeners={}, downloads=[], exported=[];
   const $=id=>{if(!nodes.has(id))nodes.set(id,node(id));return nodes.get(id);};
   $('history-period').value='month';
   const location={hash:initialView};
@@ -58,27 +78,38 @@ async function load(initialView = '#overview') {
   const body=node('body');
   body.append=link=>{link.click=()=>downloads.push({href:link.href,name:link.download});};
   const globals={...history,...ledger,window:{addEventListener:(name,cb)=>listeners[name]=cb},location,
-    document:{body,getElementById:$,querySelector:$,querySelectorAll:()=>[],createElement:node,
+    document:{body,getElementById:$,querySelector:$,querySelectorAll:()=>[],createElement:node,createTextNode:text=>text,
       createDocumentFragment:()=>node('fragment'),createElementNS:(_ns,tag)=>node(tag)},
     Date:DateMock,Intl,Option:class{},setTimeout:()=>0,clearTimeout:()=>{},Blob,
     URL:{createObjectURL:blob=>blob,revokeObjectURL:()=>{}}
   };
+  globals.expenseStatementPdf=args=>{
+    exported.push(args);
+    return expenseStatementPdf(args,pdfFixtureCanvas);
+  };
   const activate=runInNewContext(appSource+'\nactivateLedger',globals);
-  const expenses = Array.from({length:10},(_,i)=>sample('2026-12-'+String(i+1).padStart(2,'0'),'December '+(i+1)));
+  let expenses = Array.from({length:10},(_,i)=>sample('2026-12-'+String(i+1).padStart(2,'0'),'December '+(i+1),i===9?'b':'a'));
   const older = Array.from({length:30},(_,i)=>sample('2026-11-'+String(i+1).padStart(2,'0'),'November '+(i+1)));
   const people=[{id:'a',name:'Ali',initials:'AL'},{id:'b',name:'Noor',initials:'NO'}];
-  const rpc=async (_,input)=>{
+  const rpc=async (endpoint,input)=>{
     const {p_action,p_data}=input;
-    calls.push(input);
+    calls.push({...input,endpoint});
+    if (endpoint==='splitgrove_expense_change') {
+      expenses=p_action==='remove' ? expenses.filter(row=>row.id!==p_data.id)
+        : expenses.map(row=>row.id===p_data.id ? {...row,...p_data} : row);
+      return {data:{id:p_data.id}};
+    }
     if (p_action==='groups') return {data:{viewer:'a',username:'Ali',groups:[{id:'group-a',name:'Shared home',owner:true},{id:'group-b',name:'Other home',owner:true}]}};
     if (p_data.group_id==='group-b') return {data:{members:people,expenses:[],settlements:[]}};
     if (p_data.month==='2026-10') return {error:{code:'test_network_failure'}};
     return {data:{members:people,expenses:p_data.month==='2026-12'?expenses:p_data.month==='2026-11'?older:[],settlements:[]}};
   };
+  globals.FormData=class {constructor(target){return target.data;}};
   await activate({rpc});
-  return {$,calls,downloads,go(hash){location.hash=hash;listeners.hashchange({});},
+  return {$,calls,downloads,exported,go(hash){location.hash=hash;listeners.hashchange({});},
     change(id,value){$(id).value=value;$(id).listeners.change({target:$(id)});},
-    click(id){$(id).listeners.click();}};
+    click(id){return $(id).listeners.click();},
+    submit(data){return $('entry-form').listeners.submit({preventDefault(){},target:{data:{get:id=>data[id],getAll:id=>data[id]??[]}}});}};
 }
 
 test('Overview caps the selected month at eight; Expenses shows the full month and downloads all selected rows',async()=>{
@@ -94,16 +125,52 @@ test('Overview caps the selected month at eight; Expenses shows the full month a
   await setImmediate();
   assert.equal(app.$('history-list').children.length,25);
   assert.match(app.$('history-summary').textContent,/Showing 25 of 30 expenses/);
-  app.click('download-statement');
+  await app.click('download-statement');
   const download=app.downloads[0];
-  assert.equal(download.name,'splitgrove-shared-home-expenses-2026-11.csv');
-  const csv=await download.href.text();
-  assert.match(csv,/November 30[\s\S]*November 1"/);
-  assert.equal(csv.trim().split('\r\n').length,31);
+  assert.equal(download.name,'splitgrove-shared-home-expenses-2026-11.pdf');
+  assert.equal(download.href.type,'application/pdf');
+  assert.equal(app.exported[0].rows.length,30);
+  assert.equal(app.exported[0].rows[0].title,'November 30');
+  assert.equal(app.exported[0].rows.at(-1).title,'November 1');
   app.click('more-expenses');
   assert.equal(app.$('history-list').children.length,30);
   app.go('#overview');
   assert.equal(app.$('ledger-details').hidden,false);
+});
+
+test('Settlements has its own route and does not show on Overview or Expenses',async()=>{
+  const app=await load();
+  assert.equal(app.$('settlements').hidden,true);
+  app.go('#settlements');
+  assert.equal(app.$('settlements').hidden,false);
+  assert.equal(app.$('expenses').hidden,true);
+  assert.equal(app.$('month-summary').hidden,true);
+  assert.equal(app.$('ledger-details').hidden,true);
+  app.change('settlement-month','2026-11');
+  await setImmediate();
+  assert.equal(app.calls.at(-1).p_data.month,'2026-11');
+  app.go('#expenses');
+  assert.equal(app.$('settlements').hidden,true);
+});
+
+test('the creator gets a prefilled edit form and a separate remove confirmation',async()=>{
+  const app=await load('#expenses');
+  const [other,own]=app.$('history-list').children;
+  assert.equal(other.children.some(el=>el.className==='expense-actions'),false);
+  const controls=own.children.find(el=>el.className==='expense-actions');
+  controls.children[0].listeners.click();
+  assert.equal(app.$('dialog-title').textContent,'Edit expense');
+  assert.equal(app.$('fields').children[0].children[0].value,'December 9');
+  await app.submit({title:'Updated title',amount:'125.25',share:['a'],date:'2026-12-09',category:'Dining'});
+  assert.equal(app.calls.find(x=>x.p_action==='edit').endpoint,'splitgrove_expense_change');
+  const updated=app.$('history-list').children[1];
+  const actions=updated.children.find(el=>el.className==='expense-actions');
+  actions.children[1].listeners.click();
+  assert.match(app.$('dialog-title').textContent,/Remove expense/);
+  assert.equal(app.calls.some(x=>x.p_action==='remove'),false);
+  await app.submit({});
+  assert.equal(app.calls.find(x=>x.p_action==='remove').p_data.id,'December 9');
+  assert.equal(app.$('history-list').children.length,9);
 });
 
 test('a download is not offered for an incomplete period or when switching groups',async()=>{

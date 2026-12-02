@@ -18,7 +18,8 @@
   <link rel="stylesheet" href="styles.css?v=5">
   <link rel="stylesheet" href="auth.css">
   <link rel="stylesheet" href="mobile.css?v=1">
-  <script type="module" src="auth.mjs?v=8"></script>
+  <link rel="stylesheet" href="feedback.css?v=1">
+  <script type="module" src="auth.mjs?v=9"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -35,6 +36,10 @@
     <symbol id="meal" viewBox="0 0 24 24"><path d="M4 3v6a3 3 0 0 0 6 0V3M7 3v18m11 0V3c-3 1-4 4-4 7v3h4"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="menu" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h10"/><circle cx="19" cy="18" r="1.2"/></symbol>
+    <symbol id="feedback-icon" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-6 4V5Zm4 4h8m-8 3h5"/></symbol>
+    <symbol id="idea" viewBox="0 0 24 24"><path d="M8 17c0-3-3-4-3-8a7 7 0 0 1 14 0c0 4-3 5-3 8m-8 0h8m-7 4h6"/></symbol>
+    <symbol id="flag" viewBox="0 0 24 24"><path d="M6 21V4m0 1c4-4 8 3 12 0v10c-4 3-8-4-12 0"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></symbol>
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.5 5.8"/></symbol>
     <symbol id="signout" viewBox="0 0 24 24"><path d="M12 5H5v14h7m3-10 4 3-4 3m4-3H9"/></symbol>
   </svg>
@@ -99,7 +104,7 @@
         </div>
       </header>
       <div class="workspace" id="overview" tabindex="-1">
-        <section class="intro" aria-labelledby="group-name">
+        <section class="intro" id="workspace-intro" aria-labelledby="group-name">
           <div class="intro-copy"><div class="intro-meta"><span class="eyebrow group-ledger-label">Group ledger</span><span class="eyebrow mobile-only" id="mobile-view-label">Overview</span></div><h1 id="group-name">Your groups</h1><p id="group-info"></p></div>
           <label class="mobile-only mobile-workspace-picker" id="mobile-workspace-picker" hidden><span><svg aria-hidden="true"><use href="#people"/></svg></span><span class="mobile-workspace-picker-copy"><span class="eyebrow">Active group</span><select id="mobile-group" aria-label="Active group"></select></span></label>
           <div class="intro-actions">
@@ -170,6 +175,52 @@
           <p class="muted settlement-note">Only confirmed payments affect balances for this month.</p>
           <ul class="rows" id="settlement-list"></ul>
         </section>
+        <section id="feedback" class="feedback-page" tabindex="-1" aria-labelledby="feedback-title" hidden>
+          <header class="feedback-hero">
+            <div><span class="eyebrow">Splitgrove support</span><h1 id="feedback-title">Complaints &amp; suggestions</h1><p>Something not right? Have an idea? Tell us what would make Splitgrove work better for you.</p></div>
+            <span class="feedback-hero-mark" aria-hidden="true"><svg><use href="#feedback-icon"/></svg></span>
+          </header>
+          <div class="feedback-layout">
+            <div class="card feedback-card">
+              <form id="feedback-form" method="post">
+                <div><span class="eyebrow">Write to us</span><h2>Send feedback</h2></div>
+                <fieldset class="feedback-options" id="feedback-kind">
+                  <legend>What would you like to share?</legend>
+                  <div class="feedback-option-grid">
+                    <label class="feedback-option"><input type="radio" name="kind" value="suggestion" checked><span class="feedback-option-card"><svg aria-hidden="true"><use href="#idea"/></svg><span><strong>Suggestion</strong><small>Share an idea</small></span></span></label>
+                    <label class="feedback-option"><input type="radio" name="kind" value="complaint"><span class="feedback-option-card"><svg aria-hidden="true"><use href="#flag"/></svg><span><strong>Complaint</strong><small>Report a problem</small></span></span></label>
+                  </div>
+                </fieldset>
+                <label class="feedback-field" for="feedback-subject">Subject
+                  <input id="feedback-subject" name="subject" required minlength="5" maxlength="120" placeholder="A short summary">
+                </label>
+                <label class="feedback-field" for="feedback-details">Details
+                  <textarea id="feedback-details" name="details" rows="6" required minlength="15" maxlength="2000" aria-describedby="feedback-hint feedback-count" placeholder="Tell us what happened or what you’d like to see"></textarea>
+                </label>
+                <div class="feedback-meta"><p id="feedback-hint">A little context helps us understand your message.</p><span id="feedback-count">0 / 2,000</span></div>
+                <p class="feedback-error" id="feedback-error" role="alert" hidden></p>
+                <button class="button primary feedback-submit" id="feedback-submit" type="submit">Send feedback</button>
+                <p class="muted feedback-reply">Your account email is included so support can reply if needed.</p>
+              </form>
+              <div class="feedback-confirmation" id="feedback-confirmation" tabindex="-1" role="status" hidden>
+                <span class="feedback-confirmation-mark" aria-hidden="true"><svg><use href="#feedback-icon"/></svg></span>
+                <h2>Feedback received</h2>
+                <p class="muted">Thank you. Your message has been saved for review.</p>
+                <p class="feedback-reference">Reference <strong id="feedback-reference"></strong></p>
+                <button class="button outline" id="feedback-again" type="button">Send another message</button>
+              </div>
+            </div>
+            <aside class="card feedback-guide" aria-labelledby="feedback-guide-title">
+              <div class="feedback-guide-head"><svg aria-hidden="true"><use href="#lock"/></svg><h2 id="feedback-guide-title">Private feedback</h2></div>
+              <p class="muted">Your message is sent to Splitgrove, not posted to your group.</p>
+              <dl>
+                <div><dt>Reporting a problem?</dt><dd>Tell us what happened, where it happened, and what you expected instead.</dd></div>
+                <div><dt>Sharing an idea?</dt><dd>Tell us what you’d change and how it would help you.</dd></div>
+              </dl>
+              <p class="feedback-privacy-note">Please leave out passwords, private invite links, and card or bank details.</p>
+            </aside>
+          </div>
+        </section>
         <footer class="footnote">Splitgrove <span>·</span> Split expenses. Stay even.</footer>
       </div>
     </main>
@@ -183,6 +234,7 @@
       <button class="button outline" type="button" id="mobile-invite" data-open="invite" hidden><svg aria-hidden="true"><use href="#people"/></svg> Invite member</button>
       <button class="button outline" type="button" id="mobile-refresh" hidden><svg aria-hidden="true"><use href="#refresh"/></svg> Refresh ledger</button>
     </div>
+    <a class="button outline mobile-feedback-link" id="mobile-feedback" href="#feedback" data-view="feedback"><svg aria-hidden="true"><use href="#feedback-icon"/></svg> Complaints &amp; suggestions</a>
     <div class="mobile-menu-preferences">
       <span class="eyebrow">Appearance</span>
       <div class="theme" role="group" aria-label="Appearance">

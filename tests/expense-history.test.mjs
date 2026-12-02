@@ -65,11 +65,11 @@ function node(tag) {
     append(...children) { this.children.push(...children.flatMap(x=>x?.tag==='fragment'?x.children:[x])); },
     replaceChildren(...children) { this.children=[]; this.append(...children); },
     addEventListener(type,cb) { this.listeners[type]=cb; },
-    setAttribute(){},removeAttribute(){},focus(){},remove(){},click(){},showModal(){this.open=true;},close(){this.open=false;}
+    setAttribute(){},removeAttribute(){},focus(){},remove(){},click(){},reset(){},showModal(){this.open=true;},close(){this.open=false;}
   };
 }
 
-async function load(initialView = '#overview', noGroups = false) {
+async function load(initialView = '#overview', noGroups = false, feedbackFailure = false) {
   const nodes=new Map(), calls=[], listeners={}, downloads=[], exported=[];
   const $=id=>{if(!nodes.has(id))nodes.set(id,node(id));return nodes.get(id);};
   $('history-period').value='month';
@@ -94,6 +94,9 @@ async function load(initialView = '#overview', noGroups = false) {
   const rpc=async (endpoint,input)=>{
     const {p_action,p_data}=input;
     calls.push({...input,endpoint});
+    if(endpoint==='splitgrove_submit_feedback') return feedbackFailure
+      ? {error:{code:'P0001',message:'Feedback rate limit reached.'}}
+      : {data:{reference:'SG-0123456789ABCDEF'}};
     if (endpoint==='splitgrove_expense_change') {
       expenses=p_action==='remove' ? expenses.filter(row=>row.id!==p_data.id)
         : expenses.map(row=>row.id===p_data.id ? {...row,...p_data} : row);
@@ -109,7 +112,7 @@ async function load(initialView = '#overview', noGroups = false) {
   return {$,calls,downloads,exported,go(hash){location.hash=hash;listeners.hashchange({});},
     change(id,value){$(id).value=value;$(id).listeners.change({target:$(id)});},
     click(id){return $(id).listeners.click();},
-    submit(data){return $('entry-form').listeners.submit({preventDefault(){},target:{data:{get:id=>data[id],getAll:id=>data[id]??[]}}});}};
+    submit(data,id='entry-form'){return $(id).listeners.submit({preventDefault(){},target:{data:{get:id=>data[id],getAll:id=>data[id]??[]}}});}};
 }
 
 test('Overview caps the selected month at eight; Expenses shows the full month and downloads all selected rows',async()=>{
@@ -192,6 +195,37 @@ test('phone quick actions respect group state and open the workspace menu',async
   assert.equal(empty.$('mobile-add-expense').hidden,true);
   assert.equal(empty.$('mobile-workspace-picker').hidden,true);
   assert.equal(empty.$('mobile-empty-actions').hidden,false);
+});
+
+test('feedback works with no group, validates the message and displays a reference after saving',async()=>{
+  const app=await load('#feedback',true);
+  assert.equal(app.$('feedback').hidden,false);
+  assert.equal(app.$('workspace-intro').hidden,true);
+  assert.equal(app.$('workspace-notice').hidden,true);
+  await app.submit({kind:'complaint',subject:'Hi',details:'Too short'},'feedback-form');
+  assert.match(app.$('feedback-error').textContent,/5 to 120/);
+  assert.equal(app.calls.some(c=>c.endpoint==='splitgrove_submit_feedback'),false);
+  await app.submit({kind:'suggestion',subject:'  Add a text label  ',details:'  An explanation of my idea.  '},'feedback-form');
+  const call=app.calls.at(-1);
+  assert.equal(call.endpoint,'splitgrove_submit_feedback');
+  assert.equal(call.p_subject,'Add a text label');
+  assert.equal(call.p_details,'An explanation of my idea.');
+  assert.equal(app.$('feedback-reference').textContent,'SG-0123456789ABCDEF');
+  assert.equal(app.$('feedback-form').hidden,true);
+  app.click('feedback-again');
+  assert.equal(app.$('feedback-form').hidden,false);
+  app.go('#overview');
+  assert.equal(app.$('feedback').hidden,true);
+  assert.equal(app.$('workspace-notice').hidden,false);
+});
+
+test('feedback errors do not clear the message and the form can be used again',async()=>{
+  const app=await load('#feedback',false,true);
+  app.$('feedback-details').value='A valid complaint to review.';
+  await app.submit({kind:'complaint',subject:'A valid title',details:app.$('feedback-details').value},'feedback-form');
+  assert.equal(app.$('feedback-details').value,'A valid complaint to review.');
+  assert.equal(app.$('feedback-submit').disabled,false);
+  assert.match(app.$('feedback-error').textContent,/try again in an hour/);
 });
 
 test('the creator gets a prefilled edit form and a separate remove confirmation',async()=>{

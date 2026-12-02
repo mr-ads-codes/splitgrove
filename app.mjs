@@ -23,11 +23,11 @@ const fmtMoney = cents => fmt.format(cents / 100);
 const iso = d => [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const today = new Date(), current = iso(today).slice(0,7);
 const category = {Groceries:'bag',Utilities:'bolt',Dining:'meal',Transport:'wallet',Other:'receipt'};
-const views = [['overview','Overview','grid'],['expenses','Expenses','receipt'],['balances','Balances','people'],['settlements','Settlements','wallet']];
+const views = [['overview','Overview','grid'],['expenses','Expenses','receipt'],['balances','Balances','people'],['settlements','Settlements','wallet'],['feedback','Feedback','feedback-icon']];
 const emptyGroup = () => ({id:'',name:'Your groups',description:'',members:[],expenses:[],settlements:[]});
 let groups = [], group = emptyGroup(), actor = '', month = current, openForm, toastTimer;
 let live = null, liveName = '', busy = false;
-let activeView = 'overview', historyState = null, exportBusy = false, expenseDraft = null;
+let activeView = 'overview', historyState = null, exportBusy = false, expenseDraft = null, feedbackBusy = false;
 const entryButton = name => document.querySelector('[data-open="'+name+'"]');
 const emptyNotice = 'Create a group for your shared expenses, or join one using an invitation.';
 
@@ -76,6 +76,7 @@ function announce(message) {
 for (const nav of document.querySelectorAll('[data-navigation]')) {
   const mobile=nav.id==='mobile-dock';
   for(const [anchor,label,picture] of views) {
+    if (mobile && anchor==='feedback') continue;
     if (mobile && anchor==='balances') nav.append($('mobile-add-expense'));
     const link=el('a');
     link.href='#'+anchor;link.dataset.view=anchor;link.setAttribute('aria-label',label);
@@ -94,7 +95,7 @@ function navState(event) {
     if(link.dataset.view===view) link.setAttribute('aria-current','location'); else link.removeAttribute('aria-current');
   }
   displayLedgerView();
-  if (event && changed && group.id && !$('ledger-shell').hidden) $(view)?.focus();
+  if (event && changed && !$('ledger-shell').hidden && !$(view)?.hidden) $(view)?.focus();
 }
 window.addEventListener('hashchange',navState);
 const months = Array.from({length:24},(_,i)=>iso(new Date(today.getFullYear(),today.getMonth()-i,1)).slice(0,7));
@@ -111,10 +112,55 @@ function entries(listId,data,empty,add) {
 }
 function displayLedgerView() {
   const overviewVisible = Boolean(group.id) && activeView === 'overview';
+  const feedbackVisible=Boolean(live) && activeView==='feedback';
+  $('feedback').hidden=!feedbackVisible;
+  $('workspace-intro').hidden=feedbackVisible;
+  $('workspace-notice').hidden=feedbackVisible||Boolean(group.id);
+  $('mobile-empty-actions').hidden=feedbackVisible||!live||Boolean(group.id);
   $('month-summary').hidden = !overviewVisible;
   $('ledger-details').hidden = !overviewVisible;
   for (const page of ['expenses','balances','settlements']) $(page).hidden = !group.id || activeView !== page;
   if (!$('expenses').hidden) renderHistory();
+}
+function feedbackError(text='') {
+  $('feedback-error').textContent=text;
+  $('feedback-error').hidden=!text;
+}
+function feedbackCount() {
+  $('feedback-count').textContent=$('feedback-details').value.length.toLocaleString('en-PK')+' / 2,000';
+}
+async function sendFeedback(event) {
+  event.preventDefault();
+  if (!live || activeView!=='feedback' || feedbackBusy || $('ledger-shell').hidden) return;
+  const data=new FormData(event.target);
+  const kind=data.get('kind'), subject=String(data.get('subject')??'').trim(), details=String(data.get('details')??'').trim();
+  if (!['complaint','suggestion'].includes(kind)) { feedbackError('Choose a type of feedback.');return; }
+  if (subject.length<5 || subject.length>120) {feedbackError('Enter a subject of 5 to 120 characters.');$('feedback-subject').focus();return;}
+  if (details.length<15 || details.length>2000) {feedbackError('Enter details of 15 to 2,000 characters.');$('feedback-details').focus();return;}
+  feedbackError();
+  feedbackBusy=true;
+  const button=$('feedback-submit');
+  const controls=['feedback-kind','feedback-subject','feedback-details','feedback-submit'];
+  for (const id of controls) $(id).disabled=true;
+  button.textContent='Sending…';
+  try {
+    const {data:receipt,error}=await live.rpc('splitgrove_submit_feedback',{p_kind:kind,p_subject:subject,p_details:details});
+    if (error?.code==='42501') {feedbackError('Please sign in with a verified email to send feedback.');return;}
+    if (error?.code==='P0001' && error.message==='Feedback rate limit reached.') {feedbackError('You’ve reached the limit for now. Please try again in an hour.');return;}
+    if (error || !/^SG-[A-F0-9]{16}$/.test(receipt?.reference??'')) throw new Error('Feedback not confirmed');
+    $('feedback-form').reset();
+    feedbackCount();
+    $('feedback-reference').textContent=receipt.reference;
+    $('feedback-form').hidden=true;
+    $('feedback-confirmation').hidden=false;
+    if (activeView==='feedback' && !$('ledger-shell').hidden) $('feedback-confirmation').focus();
+  } catch {
+    feedbackError('We couldn’t confirm that your feedback was saved. Your message is still here. Please try again.');
+  } finally {
+    feedbackBusy=false;
+    for (const id of controls) $(id).disabled=false;
+    button.textContent='Send feedback';
+  }
 }
 function detailPair(label, detail) {
   const node = el('div');
@@ -219,11 +265,10 @@ function renderMemberBalances(listId, balances) {
 function render() {
   const {balances,expenses,settlements,spending}=ledger(group,month), value=balances.get(actor);
   const absent=!group.id;
-  $('workspace-notice').hidden=!absent;$('workspace-notice').textContent=absent?emptyNotice:'';
+  $('workspace-notice').textContent=absent?emptyNotice:'';
   entryButton('expense').hidden=absent;entryButton('join').hidden=!live;entryButton('invite').hidden=!live||!group.owner;
   $('refresh-ledger').hidden=!live||absent;
   $('mobile-workspace-picker').hidden=absent;
-  $('mobile-empty-actions').hidden=!live||!absent;
   $('mobile-add-expense').hidden=absent;
   $('mobile-dock').dataset.quickAdd=String(!absent);
   $('mobile-invite').hidden=!live||!group.owner;
@@ -357,6 +402,14 @@ $('close-dialog').addEventListener('click',()=>$('dialog').close());
 $('dialog-cancel').addEventListener('click',()=>$('dialog').close());
 $('mobile-menu-open').addEventListener('click',()=>{if (!$('mobile-menu').open) $('mobile-menu').showModal();});
 $('mobile-menu-close').addEventListener('click',()=>$('mobile-menu').close());
+$('mobile-feedback').addEventListener('click',()=>$('mobile-menu').close());
+$('feedback-details').addEventListener('input',feedbackCount);
+$('feedback-form').addEventListener('submit',sendFeedback);
+$('feedback-again').addEventListener('click',()=>{
+  $('feedback-confirmation').hidden=true;
+  $('feedback-form').hidden=false;
+  $('feedback-subject').focus();
+});
 for(const button of document.querySelectorAll('[data-open]')) button.addEventListener('click',()=>startForm(button.dataset.open));
 for(const node of [$('group'),$('mobile-group')]) node.addEventListener('change',event=>{
   if(!live||busy){render();return;}

@@ -1,6 +1,6 @@
 import { authConfig } from './auth-config.mjs?v=2';
 import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
-import { activateLedger } from './app.mjs?v=8';
+import { activateLedger } from './app.mjs?v=9';
 import { createInactivityMonitor, idleNoticeKey, lastActivityKey, storedSessionExpired } from './inactivity.mjs';
 
 const $ = id => document.getElementById(id);

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { setImmediate } from 'node:timers/promises';
 import { authConfig } from '../auth-config.mjs';
 import * as rules from '../auth-rules.mjs';
+import * as inactivity from '../inactivity.mjs';
 
 const source = await readFile(new URL('../auth.mjs',import.meta.url),'utf8');
 const program = source.replace(/^import (?:\{[^\n]+\}) from '[^']+';\n/gm,'')
@@ -20,10 +22,10 @@ function element() {
   };
 }
 
-async function load(suffix = '', handlers = {}) {
+async function load(suffix = '', handlers = {}, savedState = {}) {
   const origin='https://mr-ads-codes.github.io', pathname='/splitgrove/';
   const location=new URL(origin+pathname+suffix);
-  const nodes=new Map(), storage=new Map(), calls=[];
+  const nodes=new Map(), storage=new Map(Object.entries(savedState)), calls=[];
   const sessionStorage={getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
   const $=id=>{if (!nodes.has(id)) nodes.set(id,element());return nodes.get(id);};
   const auth=new Proxy({}, {get:(_,method)=>async (...args)=>{
@@ -31,13 +33,26 @@ async function load(suffix = '', handlers = {}) {
     return handlers[method] ? handlers[method](...args) : {data:{},error:null};
   }});
   const history={replaceState:(_state,_title,path)=>{location.href=new URL(path,location).href;}};
+  location.replace=path=>{location.href=new URL(path,location).href;};
+  const host=()=>{const listeners=new Map();return {addEventListener:(name,cb)=>listeners.set(name,cb),removeEventListener:(name,cb)=>{if(listeners.get(name)===cb)listeners.delete(name);}};};
+  const timers=new Map();
+  let now=10000000, sequence=0;
+  const window={...host(),sessionStorage,setTimeout:(cb,delay)=>{timers.set(++sequence,[cb,now+delay]);return sequence;},clearTimeout:id=>timers.delete(id)};
+  const document={...host(),getElementById:$,createElement:element};
+  function tick(ms) {
+    now+=ms;
+    for (const [id,[cb,until]] of [...timers]) if(until<=now && timers.delete(id)) cb();
+  }
   const submit=(data={})=>$('auth-form').listeners.submit({preventDefault(){},target:new Map(Object.entries(data))});
   await runInNewContext('(async()=>{'+program+'\n})()',{
-    ...rules, authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window:{sessionStorage},
-    document:{getElementById:$,createElement:element}, mockCreateClient:()=>({auth}), activateLedger:async()=>{},
+    ...rules, ...inactivity, authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window,
+    storedSessionExpired:storage=>inactivity.storedSessionExpired(storage,now),
+    createInactivityMonitor:options=>inactivity.createInactivityMonitor({...options,now:()=>now}),
+    document, mockCreateClient:()=>({auth}),
+    activateLedger:async(_backend,_invite,check)=>{if(check()){$('ledger-shell').hidden=false;$('account').hidden=true;}},
     URL, URLSearchParams, TextEncoder, FormData:class {constructor(data){return data;}}
   });
-  return {$, submit, calls, location, storage, nav: label=>$('auth-switches').children.find(button=>button.textContent===label).onclick()};
+  return {$, submit, calls, location, storage, tick, nav: label=>$('auth-switches').children.find(button=>button.textContent===label).onclick()};
 }
 
 test('public signup shows its real fields and posts to Supabase with a canonical activation URL',async()=>{
@@ -109,4 +124,32 @@ test('temporary delivery failures are reported on the form',async()=>{
   await app.submit({email:'one@example.test'});
   assert.match(app.$('auth-error').textContent,/couldn’t send the email/);
   assert.equal(app.$('auth-submit').disabled,false);
+});
+
+test('an expired stored session is not restored after reload',async()=>{
+  const app=await load('#expenses',{},{
+    [inactivity.lastActivityKey]:'8000000',
+    'splitgrove-portal-session-v1':'fixture-session',
+    'splitgrove-password-recovery':'1'
+  });
+  assert.equal(app.storage.size,0);
+  assert.deepEqual(app.calls,[]);
+  assert.match(app.$('auth-status').textContent,/30 minutes of inactivity/);
+});
+
+test('automatic sign-out immediately hides the ledger and clears the tab even when offline',async()=>{
+  const app=await load('#expenses',{signOut:()=>new Promise(()=>{})});
+  await app.submit({identifier:'one@example.test',password:'fake-password'});
+  app.storage.set('splitgrove-portal-session-v1','fixture-session');
+  assert.equal(app.$('account').hidden,true);
+  app.tick(inactivity.idleLimit);
+  assert.equal(app.$('ledger-shell').hidden,true);
+  assert.equal(app.$('account').hidden,false);
+  assert.match(app.$('auth-status').textContent,/30 minutes of inactivity/);
+  await setImmediate();
+  assert.deepEqual(app.calls.find(([name])=>name==='signOut'),['signOut',{scope:'local'}]);
+  app.tick(1800);
+  assert.equal(app.storage.has('splitgrove-portal-session-v1'),false);
+  assert.equal(app.storage.get(inactivity.idleNoticeKey),'1');
+  assert.equal(app.location.hash,'');
 });

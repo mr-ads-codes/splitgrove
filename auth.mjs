@@ -1,6 +1,7 @@
 import { authConfig } from './auth-config.mjs?v=2';
 import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
-import { activateLedger } from './app.mjs?v=7';
+import { activateLedger } from './app.mjs?v=8';
+import { createInactivityMonitor, idleNoticeKey, lastActivityKey, storedSessionExpired } from './inactivity.mjs';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -29,8 +30,17 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
   let view = ['signin','signup','forgot','resend','verify','recovery'].includes(initialView) ? initialView : 'signin';
   let emailLink = callbackView ? { token:fragment.get('token_hash'), code:query.get('code') } : null;
   let backend = null, auth = null, busy = false, recoveryVerified = false;
-  let connecting = configured;
+  let connecting = configured, idleSigningOut = false;
+  const authStorageKey = 'splitgrove-portal-session-v1';
   const recoveryKey = 'splitgrove-password-recovery';
+  const inactivityMessage = 'You were signed out after 30 minutes of inactivity. Please sign in again.';
+  const showIdleNotice = sessionStorage.getItem(idleNoticeKey)==='1' || storedSessionExpired(sessionStorage);
+  if (showIdleNotice) {
+    clearLocalAuth(callbackView);
+    sessionStorage.removeItem(idleNoticeKey);
+    if (!callbackView) view='signin';
+  }
+  const idle = createInactivityMonitor({window,document,storage:sessionStorage,onExpire:signOutInactive});
   if (emailLink?.code) {
     // Keep legacy PKCE codes out of the query string; use the in-memory copy.
     history.replaceState(null,'',returnUrl(initialView)+location.hash);
@@ -71,7 +81,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     notice.textContent = connecting ? 'Connecting to Splitgrove…'
       : 'The account service is unavailable. Please refresh or try again later.';
     $('auth-submit').textContent = screen[view][2];
-    $('auth-submit').disabled = busy || !auth || (awaitingLink && !emailLink?.token && !emailLink?.code);
+    $('auth-submit').disabled = busy || idleSigningOut || !auth || (awaitingLink && !emailLink?.token && !emailLink?.code);
   }
   function render(next = view, focus = false) {
     view = next;
@@ -96,7 +106,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     if (focus) ($('auth-fields').querySelector(':enabled') ?? (!$('auth-submit').disabled ? $('auth-submit') : $('auth-switches').querySelector('button')))?.focus();
   }
   async function changeView(next) {
-    if (busy) return;
+    if (busy || idleSigningOut) return;
     if (view === 'reset' && recoveryVerified) {
       // Do not turn a password-recovery session into a regular login.
       busy = true;
@@ -105,6 +115,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
       finally { busy = false; }
       recoveryVerified = false;
       sessionStorage.removeItem(recoveryKey);
+      stopIdleSession();
     }
     if (emailLink) clearEmailLink();
     message('');render(next,true);
@@ -126,15 +137,53 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     // Keep reset and resend responses neutral about whether an account exists.
     if (fallback && !['user_not_found','email_not_confirmed','email_already_confirmed'].includes(error.code)) throw new Error(fallback);
   }
-  const openWorkspace = async () => {
-    try { await activateLedger(backend,sessionStorage.getItem('splitgrove-invite')); }
-    catch { message('Your account is active, but the ledger could not be loaded. Please refresh or try again later.',true); }
+  function stopIdleSession() {
+    idle.stop();
+    sessionStorage.removeItem(lastActivityKey);
+  }
+  function clearLocalAuth(keepVerifier = false) {
+    sessionStorage.removeItem(authStorageKey);
+    if (!keepVerifier) sessionStorage.removeItem(authStorageKey+'-code-verifier');
+    sessionStorage.removeItem(recoveryKey);
+    sessionStorage.removeItem(lastActivityKey);
+  }
+  function signOutInactive() {
+    if (idleSigningOut) return;
+    idleSigningOut=true;
+    recoveryVerified=false;
+    sessionStorage.setItem(idleNoticeKey,'1');
+    $('ledger-shell').hidden=true;
+    $('ledger-skip').hidden=true;
+    for (const id of ['dialog','mobile-menu']) if ($(id).open) $(id).close();
+    $('account').hidden=false;
+    render('signin');
+    message(inactivityMessage);
+    let finished=false;
+    const finish=()=>{
+      if (finished) return;
+      finished=true;
+      window.clearTimeout(fallback);
+      clearLocalAuth();
+      location.replace(location.pathname);
+    };
+    // Fail closed in this tab even if Supabase cannot be reached.
+    const fallback=window.setTimeout(finish,1800);
+    void Promise.resolve().then(async ()=>{
+      try { await auth.stopAutoRefresh(); } catch {}
+      if (!finished) await auth.signOut({scope:'local'});
+    }).then(finish,finish);
+  }
+  const openWorkspace = async (fresh = false) => {
+    if (!idle.start({fresh})) return;
+    try { await activateLedger(backend,sessionStorage.getItem('splitgrove-invite'),idle.check); }
+    catch { if (!idleSigningOut) message('Your account is active, but the ledger could not be loaded. Please refresh or try again later.',true); }
   };
   for (const id of ['ledger-signout','mobile-signout']) $(id).addEventListener('click',async event=>{
     const button=event.currentTarget;
     button.disabled=true;
     let result;try {result=await auth.signOut({scope:'local'});} catch {}
     if (!result || result.error) { button.disabled=false;$('status').textContent='Could not sign out. Please try again.';return; }
+    stopIdleSession();
     location.replace(location.pathname);
   });
   async function signIn(identifier, password) {
@@ -156,7 +205,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     if(error) throw new Error('Could not start your session. Please try again.');
   }
   $('auth-form').addEventListener('submit',async event=>{
-    event.preventDefault(); if (busy) return;
+    event.preventDefault(); if (busy || idleSigningOut) return;
     const data = new FormData(event.target), email = String(data.get('email') ?? '').trim().toLowerCase();
     const password = String(data.get('password') ?? '');
     const pending = view; let next = view, note = '';
@@ -225,11 +274,12 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
           const {error: localError} = await auth.signOut({scope:'local'});
           if(localError) throw new Error('Your password was updated. Close this tab to end the recovery session.');
         }
-        recoveryVerified=false;sessionStorage.removeItem(recoveryKey);next='signin';note='Password updated. Sign in with your new password.';
+        recoveryVerified=false;sessionStorage.removeItem(recoveryKey);stopIdleSession();next='signin';note='Password updated. Sign in with your new password.';
       }
       if (pending === 'home') {
         const {error} = await auth.signOut({scope:'local'});
         if (error) throw new Error('Could not sign out. Please try again.');
+        stopIdleSession();
         next='signin';note='You’ve signed out.';
       }
     } catch (err) {
@@ -237,26 +287,31 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
       else message(err.message ?? 'Something went wrong. Please try again.',true);
     } finally {
       busy=false; $('auth-form').removeAttribute('aria-busy');
-      if (next !== pending) render(next,true); else updateAvailability();
-      if (note) message(note);
-      if (next==='home'&&pending==='signin') await openWorkspace();
+      if (!idleSigningOut) {
+        if (next !== pending) render(next,true); else updateAvailability();
+        if (note) message(note);
+        if (next==='reset'&&pending==='recovery') idle.start({fresh:true});
+        if (next==='home'&&pending==='signin') await openWorkspace(true);
+      }
     }
   });
   render();
   if (callbackView && !emailLink?.token && !emailLink?.code) {
     message('This email link is incomplete. Open the newest email or get a new link below.',true);
-  }
+  } else if (showIdleNotice && !callbackView) message(inactivityMessage);
   if (configured) {
     try {
       const {createClient} = await import('./supabase.mjs');
-      backend=createClient(authConfig.url,authConfig.publishableKey,{auth:{flowType:'pkce',detectSessionInUrl:false,storage:window.sessionStorage,storageKey:'splitgrove-portal-session-v1'}});
+      backend=createClient(authConfig.url,authConfig.publishableKey,{auth:{flowType:'pkce',detectSessionInUrl:false,storage:window.sessionStorage,storageKey:authStorageKey}});
       auth=backend.auth;
-      if (!callbackView) {
+      if (!callbackView && !showIdleNotice) {
         // Use the local session only to decide whether a server-side user check is needed.
         // A first-time visitor without a session is not a connection error.
         const {data:cached}=await auth.getSession();
         const {data}=cached?.session ? await auth.getUser() : {};
-        if(data?.user && sessionStorage.getItem(recoveryKey)==='1') { recoveryVerified=true;render('reset'); }
+        if(data?.user && sessionStorage.getItem(recoveryKey)==='1') {
+          if (idle.start()) { recoveryVerified=true;render('reset'); }
+        }
         else if(data?.user?.email_confirmed_at) {render('home');await openWorkspace();}
       }
     } catch(err) {

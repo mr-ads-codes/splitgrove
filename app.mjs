@@ -50,9 +50,10 @@ async function loadGroups(preferred) {
   actor=account.viewer;liveName=account.username;groups=account.groups;
   await selectGroup(preferred && groups.some(g=>g.id===preferred) ? preferred : groups[0]?.id);
 }
-export async function activateLedger(client, inviteCode) {
+export async function activateLedger(client, inviteCode, isSessionActive = () => true) {
   live=client;
   await loadGroups();
+  if (!isSessionActive()) return;
   $('account').hidden=true;$('ledger-shell').hidden=false;$('ledger-skip').hidden=false;
   $('ledger-signout').hidden=false;$('signed-in-user').textContent='@'+liveName;
   $('mobile-signed-in').textContent='@'+liveName;

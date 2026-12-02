@@ -13,10 +13,9 @@
   <link rel="canonical" href="https://mr-ads-codes.github.io/splitgrove/">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=4">
   <link rel="stylesheet" href="auth.css">
-  <script type="module" src="auth.mjs?v=3"></script>
-  <script type="module" src="app.mjs"></script>
+  <script type="module" src="auth.mjs?v=4"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -106,10 +105,38 @@
           <div class="card month-card"><label class="eyebrow" for="month">Ledger month</label><select id="month"></select><dl><div><dt>Group spending</dt><dd id="spending">—</dd></div><div><dt>Expenses</dt><dd id="count">—</dd></div></dl></div>
         </section>
         <div class="detail-grid" id="ledger-details">
-          <section class="card panel" id="expenses" tabindex="-1" aria-labelledby="expenses-heading"><header class="section-head"><div><span class="eyebrow">Activity</span><h2 id="expenses-heading">Expenses</h2></div><span class="count-pill" id="activity-count"></span></header><ol class="rows" id="expense-list"></ol></section>
+          <section class="card panel" aria-labelledby="recent-expenses-heading">
+            <header class="section-head"><div><span class="eyebrow">Activity</span><h2 id="recent-expenses-heading">Recent expenses</h2></div><span class="count-pill" id="activity-count"></span></header>
+            <ol class="rows" id="expense-list"></ol>
+            <a href="#expenses" class="button outline expense-history-link">View expense history</a>
+          </section>
           <section class="card panel" id="balances" tabindex="-1" aria-labelledby="balances-heading"><header class="section-head"><div><span class="eyebrow">Members</span><h2 id="balances-heading">Group balances</h2></div></header><ul class="rows" id="balance-list"></ul></section>
           <section class="card panel full" id="settlements" tabindex="-1" aria-labelledby="settlements-heading"><header class="section-head"><div><span class="eyebrow">Payment requests</span><h2 id="settlements-heading">Settlements</h2></div><button type="button" class="button outline" data-open="settlement">Record payment</button></header><p class="muted settlement-note">Balances change only after the recipient confirms a payment.</p><ul class="rows" id="settlement-list"></ul></section>
         </div>
+        <section class="card panel" id="expenses" tabindex="-1" aria-labelledby="expenses-heading" hidden>
+          <header class="section-head">
+            <div><span class="eyebrow">Group activity</span><h2 id="expenses-heading">Expense history</h2></div>
+          </header>
+          <div class="history-controls">
+            <label>Period
+              <select id="history-period" aria-describedby="history-period-help">
+                <option value="month">Selected month</option>
+                <option value="1">Last month</option>
+                <option value="6">Last 6 months</option>
+                <option value="12">Last 12 months</option>
+              </select>
+            </label>
+            <label id="history-month-field">Ledger month
+              <select id="history-month"></select>
+            </label>
+            <button class="button outline" id="download-statement" type="button" disabled>Download statement (CSV)</button>
+          </div>
+          <p class="muted" id="history-period-help">Last month, 6 months and 12 months use completed calendar months.</p>
+          <p class="history-summary" id="history-summary" role="status"></p>
+          <button class="button outline" id="retry-history" type="button" hidden>Retry loading expenses</button>
+          <ol class="history-list" id="history-list" aria-label="Expense entries"></ol>
+          <button class="button outline" id="more-expenses" type="button" hidden>Show more expenses</button>
+        </section>
         <footer class="footnote">Splitgrove <span>·</span> Split expenses. Stay even.</footer>
       </div>
     </main>

@@ -55,6 +55,7 @@ export async function activateLedger(client, inviteCode) {
   await loadGroups();
   $('account').hidden=true;$('ledger-shell').hidden=false;$('ledger-skip').hidden=false;
   $('ledger-signout').hidden=false;$('signed-in-user').textContent='@'+liveName;
+  $('mobile-signed-in').textContent='@'+liveName;
   if(inviteCode) startForm('join',inviteCode);
 }
 async function guard(operation) {
@@ -71,8 +72,15 @@ function announce(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('status').textContent = '',4500);
 }
-for (const nav of document.querySelectorAll('[data-navigation]')) for(const [anchor,label,picture] of views) {
-  const link=el('a');link.href='#'+anchor;link.dataset.view=anchor;link.append(icon(picture),el('span',label));nav.append(link);
+for (const nav of document.querySelectorAll('[data-navigation]')) {
+  const mobile=nav.id==='mobile-dock';
+  for(const [anchor,label,picture] of views) {
+    if (mobile && anchor==='balances') nav.append($('mobile-add-expense'));
+    const link=el('a');
+    link.href='#'+anchor;link.dataset.view=anchor;link.setAttribute('aria-label',label);
+    const caption=mobile ? ({overview:'Home',settlements:'Settle'}[anchor] ?? label) : label;
+    link.append(icon(picture),el('span',caption));nav.append(link);
+  }
 }
 function navState(event) {
   const anchor = location.hash.slice(1);
@@ -80,6 +88,7 @@ function navState(event) {
   const separate = ['expenses','settlements'].includes(activeView) || ['expenses','settlements'].includes(view);
   activeView = view;
   $('crumb').textContent=label;
+  $('mobile-view-label').textContent=label;
   for(const link of document.querySelectorAll('[data-view]')) {
     if(link.dataset.view===view) link.setAttribute('aria-current','location'); else link.removeAttribute('aria-current');
   }
@@ -208,6 +217,12 @@ function render() {
   $('workspace-notice').hidden=!absent;$('workspace-notice').textContent=absent?emptyNotice:'';
   entryButton('expense').hidden=absent;entryButton('join').hidden=!live;entryButton('invite').hidden=!live||!group.owner;
   $('refresh-ledger').hidden=!live||absent;
+  $('mobile-workspace-picker').hidden=absent;
+  $('mobile-empty-actions').hidden=!live||!absent;
+  $('mobile-add-expense').hidden=absent;
+  $('mobile-dock').dataset.quickAdd=String(!absent);
+  $('mobile-invite').hidden=!live||!group.owner;
+  $('mobile-refresh').hidden=!live||absent;
   $('group-name').textContent=group.name;
   $('group-info').textContent=absent?'Start a ledger with your friends.':group.description+' · '+group.members.length+(group.members.length===1?' member':' members');
   for (const select of [$('group'),$('mobile-group')]){options(select,groups.map(g=>[g.id,g.name]),group.id);select.disabled=absent;}
@@ -247,6 +262,7 @@ function input(name,type,props={}){return Object.assign(el('input'),{name,type,r
 function select(name,items){const node=Object.assign(el('select'),{name,required:true});options(node,items,items[0]?.[0]);return node;}
 function startForm(form,prefill='') {
   if(busy||!live)return;
+  if ($('mobile-menu').open) $('mobile-menu').close();
   const isEdit=form==='edit-expense', isRemove=form==='remove-expense';
   if ((isEdit||isRemove) && (!prefill?.id || prefill.payer!==actor || !group.id)) return;
   expenseDraft = isEdit||isRemove ? {groupId:group.id,expense:prefill} : null;
@@ -334,6 +350,8 @@ $('entry-form').addEventListener('submit',async event=>{
 });
 $('close-dialog').addEventListener('click',()=>$('dialog').close());
 $('dialog-cancel').addEventListener('click',()=>$('dialog').close());
+$('mobile-menu-open').addEventListener('click',()=>{if (!$('mobile-menu').open) $('mobile-menu').showModal();});
+$('mobile-menu-close').addEventListener('click',()=>$('mobile-menu').close());
 for(const button of document.querySelectorAll('[data-open]')) button.addEventListener('click',()=>startForm(button.dataset.open));
 for(const node of [$('group'),$('mobile-group')]) node.addEventListener('change',event=>{
   if(!live||busy){render();return;}
@@ -346,5 +364,9 @@ $('history-period').addEventListener('change',displayLedgerView);
 $('retry-history').addEventListener('click',()=>{historyState=null;displayLedgerView();});
 $('more-expenses').addEventListener('click',()=>{if(historyState){historyState.limit+=historyPageSize;displayLedgerView();}});
 $('download-statement').addEventListener('click',downloadStatement);
-$('refresh-ledger').addEventListener('click',()=>guard(async()=>{await loadGroups(group.id);announce('Ledger refreshed.');}));
+for (const id of ['refresh-ledger','mobile-refresh']) $(id).addEventListener('click',()=>guard(async()=>{
+  await loadGroups(group.id);
+  if ($('mobile-menu').open) $('mobile-menu').close();
+  announce('Ledger refreshed.');
+}));
 navState();render();

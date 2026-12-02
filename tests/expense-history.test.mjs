@@ -65,11 +65,11 @@ function node(tag) {
     append(...children) { this.children.push(...children.flatMap(x=>x?.tag==='fragment'?x.children:[x])); },
     replaceChildren(...children) { this.children=[]; this.append(...children); },
     addEventListener(type,cb) { this.listeners[type]=cb; },
-    setAttribute(){},removeAttribute(){},focus(){},remove(){},click(){},showModal(){},close(){}
+    setAttribute(){},removeAttribute(){},focus(){},remove(){},click(){},showModal(){this.open=true;},close(){this.open=false;}
   };
 }
 
-async function load(initialView = '#overview') {
+async function load(initialView = '#overview', noGroups = false) {
   const nodes=new Map(), calls=[], listeners={}, downloads=[], exported=[];
   const $=id=>{if(!nodes.has(id))nodes.set(id,node(id));return nodes.get(id);};
   $('history-period').value='month';
@@ -99,7 +99,7 @@ async function load(initialView = '#overview') {
         : expenses.map(row=>row.id===p_data.id ? {...row,...p_data} : row);
       return {data:{id:p_data.id}};
     }
-    if (p_action==='groups') return {data:{viewer:'a',username:'Ali',groups:[{id:'group-a',name:'Shared home',owner:true},{id:'group-b',name:'Other home',owner:true}]}};
+    if (p_action==='groups') return {data:{viewer:'a',username:'Ali',groups:noGroups?[]:[{id:'group-a',name:'Shared home',owner:true},{id:'group-b',name:'Other home',owner:false}]}};
     if (p_data.group_id==='group-b') return {data:{members:people,expenses:[],settlements:[]}};
     if (p_data.month==='2026-10') return {error:{code:'test_network_failure'}};
     return {data:{members:people,expenses:p_data.month==='2026-12'?expenses:p_data.month==='2026-11'?older:[],settlements:[]}};
@@ -151,6 +151,25 @@ test('Settlements has its own route and does not show on Overview or Expenses',a
   assert.equal(app.calls.at(-1).p_data.month,'2026-11');
   app.go('#expenses');
   assert.equal(app.$('settlements').hidden,true);
+});
+
+test('phone quick actions respect group state and open the workspace menu',async()=>{
+  const app=await load();
+  assert.equal(app.$('mobile-add-expense').hidden,false);
+  assert.equal(app.$('mobile-dock').dataset.quickAdd,'true');
+  assert.equal(app.$('mobile-empty-actions').hidden,true);
+  app.click('mobile-menu-open');
+  assert.equal(app.$('mobile-menu').open,true);
+  assert.equal(app.$('mobile-invite').hidden,false);
+  app.change('mobile-group','group-b');
+  await setImmediate();
+  assert.equal(app.$('mobile-invite').hidden,true);
+  app.click('mobile-menu-close');
+  assert.equal(app.$('mobile-menu').open,false);
+  const empty=await load('#overview',true);
+  assert.equal(empty.$('mobile-add-expense').hidden,true);
+  assert.equal(empty.$('mobile-workspace-picker').hidden,true);
+  assert.equal(empty.$('mobile-empty-actions').hidden,false);
 });
 
 test('the creator gets a prefilled edit form and a separate remove confirmation',async()=>{

@@ -1,6 +1,6 @@
 import { authConfig } from './auth-config.mjs?v=2';
 import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
-import { activateLedger } from './app.mjs?v=5';
+import { activateLedger } from './app.mjs?v=6';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -130,7 +130,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     try { await activateLedger(backend,sessionStorage.getItem('splitgrove-invite')); }
     catch { message('Your account is active, but the ledger could not be loaded. Please refresh or try again later.',true); }
   };
-  $('ledger-signout').addEventListener('click',async event=>{
+  for (const id of ['ledger-signout','mobile-signout']) $(id).addEventListener('click',async event=>{
     const button=event.currentTarget;
     button.disabled=true;
     let result;try {result=await auth.signOut({scope:'local'});} catch {}

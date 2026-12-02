@@ -9,13 +9,16 @@
   <meta name="application-name" content="Splitgrove">
   <meta name="apple-mobile-web-app-title" content="Splitgrove">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4f5f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101b18" media="(prefers-color-scheme: dark)">
   <title>Splitgrove — Shared expense ledger</title>
   <link rel="canonical" href="https://mr-ads-codes.github.io/splitgrove/">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css?v=5">
   <link rel="stylesheet" href="auth.css">
-  <script type="module" src="auth.mjs?v=5"></script>
+  <link rel="stylesheet" href="mobile.css?v=1">
+  <script type="module" src="auth.mjs?v=6"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -31,6 +34,9 @@
     <symbol id="bolt" viewBox="0 0 24 24"><path d="M13 2L5 14h7l-1 8 8-12h-7z"/></symbol>
     <symbol id="meal" viewBox="0 0 24 24"><path d="M4 3v6a3 3 0 0 0 6 0V3M7 3v18m11 0V3c-3 1-4 4-4 7v3h4"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h10"/><circle cx="19" cy="18" r="1.2"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.5 5.8"/></symbol>
+    <symbol id="signout" viewBox="0 0 24 24"><path d="M12 5H5v14h7m3-10 4 3-4 3m4-3H9"/></symbol>
   </svg>
   <section id="account" class="auth-layout" aria-labelledby="account-title">
     <div class="auth-brand-panel">
@@ -44,6 +50,10 @@
           <button type="button" data-theme="dark" aria-label="Dark mode" title="Dark mode"><svg><use href="#moon"/></svg></button>
           <button type="button" data-theme="system" aria-label="Match device color mode" title="System mode"><svg><use href="#screen"/></svg></button>
       </div></header>
+      <div class="mobile-auth-intro mobile-only" aria-hidden="true">
+        <span class="eyebrow">The shared ledger</span>
+        <p>Split expenses.<br>Stay even.</p>
+      </div>
       <div class="auth-card">
         <span class="eyebrow">Your account</span>
         <h1 id="account-title">Welcome back</h1>
@@ -76,10 +86,11 @@
     </aside>
     <main id="main" tabindex="-1">
       <header class="topbar">
-        <a class="brand mobile-brand" href="#overview"><img src="mark.svg" width="33" height="33" alt=""><span>Splitgrove</span></a>
+        <a class="brand mobile-brand" href="#overview"><img src="mark.svg" width="38" height="38" alt=""><span>Splitgrove<small>Shared ledger</small></span></a>
         <div class="top-context"><span>Workspace</span><span aria-hidden="true">/</span><strong id="crumb">Overview</strong></div>
         <div class="top-actions">
           <button class="button outline" id="ledger-signout" type="button" hidden>Sign out</button>
+          <button class="icon-button mobile-only" id="mobile-menu-open" type="button" aria-label="Open workspace menu" aria-controls="mobile-menu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#menu"/></svg></button>
           <div class="theme" role="group" aria-label="Appearance">
             <button type="button" data-theme="light" aria-label="Light mode" title="Light mode"><svg><use href="#sun"/></svg></button>
             <button type="button" data-theme="dark" aria-label="Dark mode" title="Dark mode"><svg><use href="#moon"/></svg></button>
@@ -89,10 +100,9 @@
       </header>
       <div class="workspace" id="overview" tabindex="-1">
         <section class="intro" aria-labelledby="group-name">
-          <div><div class="intro-meta"><span class="eyebrow">Group ledger</span></div><h1 id="group-name">Your groups</h1><p id="group-info"></p></div>
+          <div class="intro-copy"><div class="intro-meta"><span class="eyebrow group-ledger-label">Group ledger</span><span class="eyebrow mobile-only" id="mobile-view-label">Overview</span></div><h1 id="group-name">Your groups</h1><p id="group-info"></p></div>
+          <label class="mobile-only mobile-workspace-picker" id="mobile-workspace-picker" hidden><span><svg aria-hidden="true"><use href="#people"/></svg></span><span class="mobile-workspace-picker-copy"><span class="eyebrow">Active group</span><select id="mobile-group" aria-label="Active group"></select></span></label>
           <div class="intro-actions">
-            <select id="mobile-group" class="mobile-group" aria-label="Active group"></select>
-            <button type="button" class="button outline mobile-group" data-open="group">New group</button>
             <button type="button" class="button outline" data-open="join" hidden>Join group</button>
             <button type="button" class="button outline" data-open="invite" hidden>Invite member</button>
             <button type="button" class="button outline" id="refresh-ledger" hidden>Refresh</button>
@@ -100,8 +110,12 @@
           </div>
         </section>
         <p id="workspace-notice" role="status" class="auth-notice" hidden></p>
+        <section id="mobile-empty-actions" class="mobile-only" aria-label="Get started with groups" hidden>
+          <button class="button primary" type="button" data-open="group"><svg aria-hidden="true"><use href="#plus"/></svg> Create a group</button>
+          <button class="button outline" type="button" data-open="join">Join via invitation</button>
+        </section>
         <section class="hero-grid" id="month-summary" aria-label="Monthly summary">
-          <div class="hero"><span class="eyebrow">Your balance</span><strong id="balance-total">—</strong><span id="balance-caption"></span></div>
+          <div class="hero"><span class="eyebrow">Your balance</span><span class="hero-unit mobile-only" aria-hidden="true">PKR</span><strong id="balance-total">—</strong><span id="balance-caption"></span></div>
           <div class="card month-card"><label class="eyebrow" for="month">Ledger month</label><select id="month"></select><dl><div><dt>Group spending</dt><dd id="spending">—</dd></div><div><dt>Expenses</dt><dd id="count">—</dd></div></dl></div>
         </section>
         <div class="detail-grid" id="ledger-details">
@@ -148,8 +162,26 @@
         <footer class="footnote">Splitgrove <span>·</span> Split expenses. Stay even.</footer>
       </div>
     </main>
-    <nav class="bottom" aria-label="Mobile workspace" data-navigation></nav>
+    <nav class="bottom" id="mobile-dock" aria-label="Mobile workspace" data-navigation><button class="mobile-add" id="mobile-add-expense" type="button" data-open="expense" aria-label="Add expense" hidden><span class="mobile-add-mark"><svg aria-hidden="true"><use href="#plus"/></svg></span><span>Add</span></button></nav>
   </div>
+  <dialog id="mobile-menu" aria-labelledby="mobile-menu-title">
+    <header class="section-head"><div><span class="eyebrow">Splitgrove</span><h2 id="mobile-menu-title">Workspace menu</h2><p id="mobile-signed-in" class="muted"></p></div><button class="icon-button" id="mobile-menu-close" aria-label="Close menu" type="button"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
+    <div class="mobile-menu-actions">
+      <button class="button outline" type="button" data-open="group"><svg aria-hidden="true"><use href="#plus"/></svg> New group</button>
+      <button class="button outline" type="button" data-open="join"><svg aria-hidden="true"><use href="#people"/></svg> Join group</button>
+      <button class="button outline" type="button" id="mobile-invite" data-open="invite" hidden><svg aria-hidden="true"><use href="#people"/></svg> Invite member</button>
+      <button class="button outline" type="button" id="mobile-refresh" hidden><svg aria-hidden="true"><use href="#refresh"/></svg> Refresh ledger</button>
+    </div>
+    <div class="mobile-menu-preferences">
+      <span class="eyebrow">Appearance</span>
+      <div class="theme" role="group" aria-label="Appearance">
+        <button type="button" data-theme="light" aria-label="Light mode"><svg aria-hidden="true"><use href="#sun"/></svg> Light</button>
+        <button type="button" data-theme="dark" aria-label="Dark mode"><svg aria-hidden="true"><use href="#moon"/></svg> Dark</button>
+        <button type="button" data-theme="system" aria-label="Match device color mode"><svg aria-hidden="true"><use href="#screen"/></svg> System</button>
+      </div>
+    </div>
+    <button class="button outline mobile-signout" id="mobile-signout" type="button"><svg aria-hidden="true"><use href="#signout"/></svg> Sign out</button>
+  </dialog>
   <dialog id="dialog" aria-labelledby="dialog-title"><form id="entry-form"><header class="section-head"><h2 id="dialog-title"></h2><button class="icon-button" id="close-dialog" type="button" aria-label="Close dialog"><svg><use href="#close"/></svg></button></header><div id="fields"></div><p role="alert" id="error"></p><button class="button primary" type="submit" id="save-entry">Save</button><button class="button outline" type="button" id="dialog-cancel" hidden>Keep expense</button></form></dialog>
   <div id="status" role="status" aria-live="polite"></div>
 </body>

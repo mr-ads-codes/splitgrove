@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { authConfig } from '../auth-config.mjs';
+import * as rules from '../auth-rules.mjs';
+
+const source = await readFile(new URL('../auth.mjs',import.meta.url),'utf8');
+const program = source.replace(/^import (?:\{[^\n]+\}) from '[^']+';\n/gm,'')
+  .replace("await import('./supabase.mjs')",'({createClient:mockCreateClient})');
+
+function element() {
+  return {
+    children:[], listeners:{}, textContent:'', hidden:false,
+    append(...nodes) {this.children.push(...nodes);},
+    replaceChildren(...nodes) {this.children=nodes;},
+    querySelector() {return this.children[0];},
+    addEventListener(type,cb) {this.listeners[type]=cb;},
+    setAttribute() {}, removeAttribute() {}, focus() {}
+  };
+}
+
+async function load(suffix = '', handlers = {}) {
+  const origin='https://mr-ads-codes.github.io', pathname='/splitgrove/';
+  const location=new URL(origin+pathname+suffix);
+  const nodes=new Map(), storage=new Map(), calls=[];
+  const sessionStorage={getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const $=id=>{if (!nodes.has(id)) nodes.set(id,element());return nodes.get(id);};
+  const auth=new Proxy({}, {get:(_,method)=>async (...args)=>{
+    calls.push([method,structuredClone(args[0])]);
+    return handlers[method] ? handlers[method](...args) : {data:{},error:null};
+  }});
+  const history={replaceState:(_state,_title,path)=>{location.href=new URL(path,location).href;}};
+  const submit=(data={})=>$('auth-form').listeners.submit({preventDefault(){},target:new Map(Object.entries(data))});
+  await runInNewContext('(async()=>{'+program+'\n})()',{
+    ...rules, authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window:{sessionStorage},
+    document:{getElementById:$,createElement:element}, mockCreateClient:()=>({auth}), activateLedger:async()=>{},
+    URL, URLSearchParams, TextEncoder, FormData:class {constructor(data){return data;}}
+  });
+  return {$, submit, calls, location, storage, nav: label=>$('auth-switches').children.find(button=>button.textContent===label).onclick()};
+}
+
+test('public signup shows its real fields and posts to Supabase with a canonical activation URL',async()=>{
+  const app=await load('?view=signup');
+  assert.equal(app.$('auth-submit').disabled,false);
+  assert.equal(app.$('auth-fields').children.length,4);
+  const password='fake-password-only';
+  await app.submit({username:'Example_One',email:'one@example.test',password,confirmation:password});
+  const [,request]=app.calls.find(([name])=>name==='signUp');
+  assert.equal(request.email,'one@example.test');
+  assert.equal(request.options.data.username,'example_one');
+  assert.equal(request.options.emailRedirectTo,'https://mr-ads-codes.github.io/splitgrove/?view=verify');
+  assert.match(app.$('auth-status').textContent,/Verify email/);
+});
+
+test('activation is not redeemed on page load and removes the link after confirmation',async()=>{
+  const app=await load('?view=verify#token_hash=example');
+  assert.deepEqual(app.calls,[]);
+  assert.equal(app.$('auth-submit').textContent,'Verify email');
+  await app.submit();
+  assert.deepEqual(app.calls,[['verifyOtp',{token_hash:'example',type:'email'}],['signOut',{scope:'local'}]]);
+  assert.equal(app.location.hash,'');
+  assert.equal(app.$('account-title').textContent,'Welcome back');
+});
+
+test('recovery continues only after a click and then allows a new password',async()=>{
+  const app=await load('?view=recovery#token_hash=example');
+  assert.deepEqual(app.calls,[]);
+  assert.equal(app.$('auth-fields').children.length,0);
+  await app.submit();
+  assert.deepEqual(app.calls,[['verifyOtp',{token_hash:'example',type:'recovery'}]]);
+  assert.equal(app.$('account-title').textContent,'Choose a new password');
+  assert.equal(app.storage.get('splitgrove-password-recovery'),'1');
+  const password='fake-new-password';
+  await app.submit({password,confirmation:password});
+  assert.deepEqual(app.calls.slice(1),[['updateUser',{password}],['signOut',{scope:'global'}]]);
+  assert.equal(app.storage.size,0);
+  assert.match(app.$('auth-status').textContent,/Password updated/);
+});
+
+test('an expired link leads directly to the public request-a-new-link form',async()=>{
+  const app=await load('?view=recovery#token_hash=example',{verifyOtp:()=>({error:{status:403,code:'otp_expired'}})});
+  await app.submit();
+  assert.equal(app.$('auth-submit').disabled,true);
+  assert.match(app.$('auth-error').textContent,/expired/);
+  await app.nav('Get a new reset link');
+  assert.equal(app.$('auth-submit').disabled,false);
+  await app.submit({email:'one@example.test'});
+  assert.deepEqual(app.calls.at(-1),['resetPasswordForEmail','one@example.test']);
+});
+
+test('temporary delivery failures are reported on the form',async()=>{
+  const app=await load('?view=resend',{resend:()=>({error:{status:500}})});
+  await app.submit({email:'one@example.test'});
+  assert.match(app.$('auth-error').textContent,/couldn’t send the email/);
+  assert.equal(app.$('auth-submit').disabled,false);
+});

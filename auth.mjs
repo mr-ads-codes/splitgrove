@@ -1,5 +1,5 @@
-import { authConfig } from './auth-config.mjs';
-import { authActionMode, hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
+import { authConfig } from './auth-config.mjs?v=2';
+import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
 import { activateLedger } from './app.mjs';
 
 const $ = id => document.getElementById(id);
@@ -17,14 +17,22 @@ const fragment = new URLSearchParams(location.hash.slice(1));
     signup: ['Create an account','Use Gmail or another email address. We’ll send a link to activate your account.','Create account'],
     forgot: ['Reset your password','Enter the email address you used to sign up.','Send reset link'],
     resend: ['Resend activation link','Enter the email address you used to sign up.','Send activation link'],
+    verify: ['Verify your email','Confirm this email address to activate your Splitgrove account.','Verify email'],
+    recovery: ['Reset your password','Continue to choose a new password for your Splitgrove account.','Continue to reset'],
     reset: ['Choose a new password','Use at least 12 characters.','Update password'],
     home: ['You’re signed in','Your account is active. If the ledger is unavailable, refresh to try loading it again.','Sign out']
   };
   const initialView = query.get('view');
-  let view = ['signin','signup','forgot','resend'].includes(initialView) ? initialView : 'signin';
+  const callbackView = ['verify','recovery'].includes(initialView);
+  let view = ['signin','signup','forgot','resend','verify','recovery'].includes(initialView) ? initialView : 'signin';
+  let emailLink = callbackView ? { token:fragment.get('token_hash'), code:query.get('code') } : null;
   let backend = null, auth = null, busy = false, recoveryVerified = false;
   let connecting = configured;
   const recoveryKey = 'splitgrove-password-recovery';
+  if (emailLink?.code) {
+    // Keep legacy PKCE codes out of the query string; use the in-memory copy.
+    history.replaceState(null,'',returnUrl(initialView)+location.hash);
+  }
 
   function field(label, name, type, autocomplete, props = {}) {
     const group = document.createElement('div');
@@ -54,19 +62,14 @@ const fragment = new URLSearchParams(location.hash.slice(1));
     $('auth-status').hidden = isError || !text;
   }
   function updateAvailability() {
-    const mode = authActionMode(view,Boolean(auth),authConfig.emailDeliveryEnabled);
     const notice = $('auth-config-note');
-    const emailUnavailable = mode === 'email-unavailable';
-    $('auth-intro').textContent = emailUnavailable ? 'This action needs email delivery.' : screen[view][1];
-    notice.hidden = mode === 'live';
-    notice.textContent = emailUnavailable
-      ? 'Account emails are temporarily unavailable. If you already have a verified account, you can still sign in.'
-      : connecting ? 'Connecting to Splitgrove…'
+    const awaitingLink = view === 'verify' || view === 'recovery';
+    $('auth-intro').textContent = screen[view][1];
+    notice.hidden = Boolean(auth);
+    notice.textContent = connecting ? 'Connecting to Splitgrove…'
       : 'The account service is unavailable. Please refresh or try again later.';
     $('auth-submit').textContent = screen[view][2];
-    $('auth-submit').disabled = busy || mode !== 'live';
-    $('auth-submit').hidden = emailUnavailable;
-    $('auth-fields').hidden = emailUnavailable;
+    $('auth-submit').disabled = busy || !auth || (awaitingLink && !emailLink?.token && !emailLink?.code);
   }
   function render(next = view, focus = false) {
     view = next;
@@ -80,12 +83,15 @@ const fragment = new URLSearchParams(location.hash.slice(1));
       field(view === 'reset' ? 'New password' : 'Password','password','password',view === 'signin' ? 'current-password' : 'new-password',{minLength:view === 'signin' ? 0 : 12,maxLength:72});
       if (view === 'signup' || view === 'reset') field('Confirm password','confirmation','password','new-password',{minLength:12,maxLength:72});
     }
-    const links = view === 'signin' ? [['signup','Create an account'],['forgot','Forgot password?'],['resend','Resend activation link']] : view === 'home' ? [] : [['signin','Back to sign in']];
+    const links = view === 'signin' ? [['signup','Create an account'],['forgot','Forgot password?'],['resend','Resend activation link']]
+      : view === 'verify' ? [['resend','Get a new activation link'],['signin','Back to sign in']]
+      : view === 'recovery' ? [['forgot','Get a new reset link'],['signin','Back to sign in']]
+      : view === 'home' ? [] : [['signin','Back to sign in']];
     $('auth-switches').replaceChildren(...links.map(([target,label])=>{
       const link = document.createElement('button');link.type='button';link.textContent=label;
       link.onclick=()=>changeView(target);return link;
     }));
-    if (focus) ($('auth-fields').querySelector(':enabled') ?? $('auth-switches').querySelector('button') ?? $('auth-submit')).focus();
+    if (focus) ($('auth-fields').querySelector(':enabled') ?? (!$('auth-submit').disabled ? $('auth-submit') : $('auth-switches').querySelector('button')))?.focus();
   }
   async function changeView(next) {
     if (busy) return;
@@ -98,6 +104,7 @@ const fragment = new URLSearchParams(location.hash.slice(1));
       recoveryVerified = false;
       sessionStorage.removeItem(recoveryKey);
     }
+    if (emailLink) clearEmailLink();
     message('');render(next,true);
   }
   function returnUrl(kind) {
@@ -105,8 +112,17 @@ const fragment = new URLSearchParams(location.hash.slice(1));
     url.searchParams.set('view',kind);
     return url.href;
   }
-  function cleanCallback() {
+  function clearEmailLink() {
+    emailLink = null;
     history.replaceState(null,'',location.pathname);
+  }
+  function checkEmailError(error, fallback) {
+    if (!error) return;
+    if (error.status === 429) throw new Error('Too many email requests. Wait a few minutes and try again.');
+    if (error.name === 'AuthRetryableFetchError') throw new Error('Can’t reach the account service. Check your connection and try again.');
+    if (error.status >= 500 || error.code === 'email_address_not_authorized') throw new Error('We couldn’t send the email right now. Please try again later.');
+    // Keep reset and resend responses neutral about whether an account exists.
+    if (fallback && !['user_not_found','email_not_confirmed','email_already_confirmed'].includes(error.code)) throw new Error(fallback);
   }
   const openWorkspace = async () => {
     try { await activateLedger(backend,sessionStorage.getItem('splitgrove-invite')); }
@@ -142,9 +158,7 @@ const fragment = new URLSearchParams(location.hash.slice(1));
     const data = new FormData(event.target), email = String(data.get('email') ?? '').trim().toLowerCase();
     const password = String(data.get('password') ?? '');
     const pending = view; let next = view, note = '';
-    const mode = authActionMode(pending,Boolean(auth),authConfig.emailDeliveryEnabled);
-    if (mode !== 'live') {
-      if (mode === 'email-unavailable') return;
+    if (!auth) {
       message(connecting ? 'Still connecting. Try again in a moment.' : 'Can’t reach the account service. Refresh to try again.',true);
       return;
     }
@@ -159,21 +173,45 @@ const fragment = new URLSearchParams(location.hash.slice(1));
       if (pending === 'signin') { await signIn(data.get('identifier'),password); next = 'home'; }
       if (pending === 'signup') {
         const {data: result,error} = await auth.signUp({email,password,options:{data:{username},emailRedirectTo:returnUrl('verify')}});
-        if (error) throw new Error(error.status === 429 ? 'Too many requests. Please try again later.' : 'Could not create the account. Try a different username or check your details.');
+        checkEmailError(error);
+        if (error) throw new Error('Could not create the account. Try a different username or check your details.');
         if (result?.session) await auth.signOut({scope:'local'});
-        next='signin';note='Check your email for the confirmation link, then sign in.';
+        next='signin';note='Check your inbox and spam folder. Open the newest Splitgrove email and select Verify email before signing in.';
       }
       if (pending === 'forgot') {
         const {error} = await auth.resetPasswordForEmail(email,{redirectTo:returnUrl('recovery')});
-        if (error?.status === 429) throw new Error('Too many requests. Please try again later.');
-        if (error && error.status >= 500) throw new Error('Email delivery is temporarily unavailable. Try again later.');
-        next='signin';note='If an account exists for that email, you’ll receive a reset link.';
+        checkEmailError(error,'Could not request a reset link. Check your email address and try again.');
+        next='signin';note='If an account exists for that email, a reset link will arrive. Use the newest email and check your spam folder if needed.';
       }
       if (pending === 'resend') {
         const {error}=await auth.resend({type:'signup',email,options:{emailRedirectTo:returnUrl('verify')}});
-        if(error?.status===429)throw new Error('Too many requests. Please try again later.');
-        if(error&&error.status>=500)throw new Error('Email delivery is temporarily unavailable. Try again later.');
-        next='signin';note='If this account still needs activation, an email will arrive with a new link.';
+        checkEmailError(error,'Could not request an activation link. Check your email address and try again.');
+        next='signin';note='If this account still needs activation, an email will arrive with a new link. Use the newest email.';
+      }
+      if (pending === 'verify' || pending === 'recovery') {
+        const {token,code} = emailLink ?? {};
+        if (!token && !code) throw new Error('This email link is incomplete. Use the newest email or get a new link below.');
+        const {error} = token
+          ? await auth.verifyOtp({token_hash:token,type:pending === 'verify' ? 'email' : 'recovery'})
+          : await auth.exchangeCodeForSession(code);
+        if (error) {
+          if (error.name === 'AuthRetryableFetchError' || error.status >= 500) throw new Error('Could not check this link. Check your connection and try again.');
+          if (error.status === 429) throw new Error('Too many requests. Wait a few minutes and try again.');
+          clearEmailLink();
+          throw new Error(pending === 'verify'
+            ? 'This link has expired or was already used. Get a new activation link, or sign in if your email is already verified.'
+            : 'This link has expired or was already used. Get a new reset link below.');
+        }
+        clearEmailLink();
+        if (pending === 'recovery') {
+          sessionStorage.setItem(recoveryKey,'1');
+          recoveryVerified = true;
+          next = 'reset';
+        } else {
+          const {error:signOutError} = await auth.signOut({scope:'local'});
+          if (signOutError) throw new Error('Your email is verified. Refresh the page to continue.');
+          next = 'signin';note = 'Your email is verified. You can now sign in.';
+        }
       }
       if (pending === 'reset') {
         if (!recoveryVerified) throw new Error('Open a fresh password reset link first.');
@@ -202,20 +240,15 @@ const fragment = new URLSearchParams(location.hash.slice(1));
     }
   });
   render();
+  if (callbackView && !emailLink?.token && !emailLink?.code) {
+    message('This email link is incomplete. Open the newest email or get a new link below.',true);
+  }
   if (configured) {
     try {
       const {createClient} = await import('./supabase.mjs');
       backend=createClient(authConfig.url,authConfig.publishableKey,{auth:{flowType:'pkce',detectSessionInUrl:false,storage:window.sessionStorage,storageKey:'splitgrove-portal-session-v1'}});
       auth=backend.auth;
-      if (initialView === 'verify' || initialView === 'recovery') {
-        const token = fragment.get('token_hash'), code = query.get('code');
-        cleanCallback();
-        if (!token && !code) throw new Error('The email link is incomplete or expired. Request a fresh link.');
-        const {error}=token ? await auth.verifyOtp({token_hash:token,type:initialView==='verify'?'email':'recovery'}) : await auth.exchangeCodeForSession(code);
-        if (error) throw new Error('That email link is expired or already used. Please request a new one.');
-        if (initialView === 'recovery') { sessionStorage.setItem(recoveryKey,'1');recoveryVerified=true;render('reset'); }
-        else { await auth.signOut({scope:'local'});render('signin');message('Your email is verified. You can now sign in.'); }
-      } else {
+      if (!callbackView) {
         // Use the local session only to decide whether a server-side user check is needed.
         // A first-time visitor without a session is not a connection error.
         const {data:cached}=await auth.getSession();
@@ -224,7 +257,6 @@ const fragment = new URLSearchParams(location.hash.slice(1));
         else if(data?.user?.email_confirmed_at) {render('home');await openWorkspace();}
       }
     } catch(err) {
-      if (initialView === 'verify' || initialView === 'recovery') render('signin');
       message(err instanceof TypeError?'Could not connect to the account service.':err.message,true);
     } finally {
       connecting = false;

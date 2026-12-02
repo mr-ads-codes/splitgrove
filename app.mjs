@@ -28,6 +28,7 @@ const emptyGroup = () => ({id:'',name:'Your groups',description:'',members:[],ex
 let groups = [], group = emptyGroup(), actor = '', month = current, openForm, toastTimer;
 let live = null, liveName = '', busy = false;
 let activeView = 'overview', historyState = null, exportBusy = false, expenseDraft = null, feedbackBusy = false;
+let leaveDraft = null;
 const entryButton = name => document.querySelector('[data-open="'+name+'"]');
 const emptyNotice = 'Create a group for your shared expenses, or join one using an invitation.';
 
@@ -65,6 +66,7 @@ async function guard(operation) {
   try{await operation();}catch(error){announce(error.message);render();}finally{busy=false;}
 }
 const member = person => group.members.find(p => p.id === person);
+const activeMembers = () => group.members.filter(p => p.active !== false);
 function options(node, entries, selected) {
   node.replaceChildren(...entries.map(([value,label]) => new Option(label,value,false,value === selected)));
 }
@@ -99,6 +101,18 @@ function navState(event) {
 }
 window.addEventListener('hashchange',navState);
 const months = Array.from({length:24},(_,i)=>iso(new Date(today.getFullYear(),today.getMonth()-i,1)).slice(0,7));
+function ledgerMonths(earliest) {
+  const dates = [...months];
+  if (/^(?:20\d\d|2100)-(?:0[1-9]|1[0-2])$/.test(earliest??'')) {
+    let cursor=dates.at(-1);
+    while (cursor>earliest) {
+      const [y,m]=cursor.split('-').map(Number);
+      cursor=m===1 ? (y-1)+'-12' : y+'-'+String(m-1).padStart(2,'0');
+      dates.push(cursor);
+    }
+  }
+  return [...new Set([...dates,month])].sort().reverse();
+}
 function row(list,{mark,title,details,amount,tone}) {
   const li=el('li'), graphic=el('span',null,'avatar'), copy=el('div',null,'row-text');
   graphic.setAttribute('aria-hidden','true');
@@ -257,27 +271,36 @@ async function downloadStatement() {
   }
 }
 function renderMemberBalances(listId, balances) {
-  entries(listId,group.members,'No members.',(list,p)=>{
+  entries(listId,group.members.filter(p=>p.active!==false || balances.get(p.id)!==0),'No members.',(list,p)=>{
     const amount=balances.get(p.id);
-    row(list,{mark:p.initials,title:p.name+(p.id===actor?' (you)':''),details:amount>0?'Is owed':amount<0?'Owes the group':'Settled',amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});
+    const note=p.active===false?' · Former member':'';
+    row(list,{mark:p.initials,title:p.name+(p.id===actor?' (you)':''),details:(amount>0?'Is owed':amount<0?'Owes the group':'Settled')+note,amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});
   });
 }
 function render() {
   const {balances,expenses,settlements,spending}=ledger(group,month), value=balances.get(actor);
   const absent=!group.id;
-  $('workspace-notice').textContent=absent?emptyNotice:'';
+  const memberCount=activeMembers().length;
+  $('workspace-notice').textContent=absent?(groups.length?'Choose a group to open its ledger.':emptyNotice):'';
   entryButton('expense').hidden=absent;entryButton('join').hidden=!live;entryButton('invite').hidden=!live||!group.owner;
   $('refresh-ledger').hidden=!live||absent;
-  $('mobile-workspace-picker').hidden=absent;
+  $('mobile-workspace-picker').hidden=!groups.length;
   $('mobile-add-expense').hidden=absent;
   $('mobile-dock').dataset.quickAdd=String(!absent);
   $('mobile-invite').hidden=!live||!group.owner;
   $('mobile-refresh').hidden=!live||absent;
+  for (const id of ['leave-group','mobile-leave']) $(id).hidden=!live||absent;
   $('group-name').textContent=group.name;
-  $('group-info').textContent=absent?'Start a ledger with your friends.':group.description+' · '+group.members.length+(group.members.length===1?' member':' members');
-  for (const select of [$('group'),$('mobile-group')]){options(select,groups.map(g=>[g.id,g.name]),group.id);select.disabled=absent;}
-  if(absent){historyState=null;displayLedgerView();return;}
-  const dates=[...new Set([...months,month])].sort().reverse();
+  $('group-info').textContent=absent?'Start a ledger with your friends.':group.description+' · '+memberCount+(memberCount===1?' member':' members');
+  const groupOptions=groups.map(g=>[g.id,g.name]);
+  if(absent && groups.length) groupOptions.unshift(['','Choose a group']);
+  for (const select of [$('group'),$('mobile-group')]){options(select,groupOptions,group.id);select.disabled=!groups.length;}
+  if(absent){
+    historyState=null;
+    for (const id of ['expense-list','history-list','balance-list','balances-page-list','settlement-list']) $(id).replaceChildren();
+    displayLedgerView();return;
+  }
+  const dates=ledgerMonths(group.history_start);
   for (const id of ['month','history-month','balances-month','settlement-month']) options($(id),dates.map(key=>[key,monthLabel(key)]),month);
   displayLedgerView();
   $('balance-total').textContent=fmtMoney(Math.abs(value));
@@ -285,7 +308,7 @@ function render() {
   $('spending').textContent=fmtMoney(spending);$('count').textContent=expenses.length;
   const recent = newestExpenses(expenses).slice(0,recentExpenseLimit);
   $('activity-count').textContent=expenses.length>recent.length ? recent.length+' of '+expenses.length : recent.length+(recent.length===1?' entry':' entries');
-  document.querySelector('[data-open="settlement"]').disabled=group.members.length<2;
+  document.querySelector('[data-open="settlement"]').disabled=memberCount<2;
   entries('expense-list',recent,'No expenses this month.',(list,e)=>{
     const li=row(list,{mark:category[e.category],title:e.title,details:dateFormat.format(new Date(e.date))+' · '+memberLabel(e.payer)+' · '+e.participants.length+' sharing',amount:fmtMoney(e.amount)});
     expenseActions(li,e);
@@ -293,7 +316,7 @@ function render() {
   for (const id of ['balance-list','balances-page-list']) renderMemberBalances(id,balances);
   entries('settlement-list',[...settlements].reverse(),'No settlement requests this month.',(list,s)=>{
     const label={pending:'Awaiting confirmation',confirmed:'Confirmed',declined:'Declined'}[s.status];
-    const li=row(list,{mark:'wallet',title:member(s.from).name+' → '+member(s.to).name,details:s.method+' · '+label,amount:fmtMoney(s.amount),tone:s.status==='pending'?'pending':''});
+    const li=row(list,{mark:'wallet',title:memberLabel(s.from)+' → '+memberLabel(s.to),details:s.method+' · '+label,amount:fmtMoney(s.amount),tone:s.status==='pending'?'pending':''});
     if(s.status==='pending'&&s.to===actor) {
       const actions=el('div',null,'row-actions');
       for(const [decision,label,style] of [['confirmed','Confirm payment','primary'],['declined','Decline','outline']]) {
@@ -313,12 +336,15 @@ function select(name,items){const node=Object.assign(el('select'),{name,required
 function startForm(form,prefill='') {
   if(busy||!live)return;
   if ($('mobile-menu').open) $('mobile-menu').close();
-  const isEdit=form==='edit-expense', isRemove=form==='remove-expense';
+  const isEdit=form==='edit-expense', isRemove=form==='remove-expense', isLeave=form==='leave';
   if ((isEdit||isRemove) && (!prefill?.id || prefill.payer!==actor || !group.id)) return;
+  if (isLeave && !group.id) return;
+  leaveDraft=isLeave?{id:group.id,name:group.name,owner:group.owner}:null;
   expenseDraft = isEdit||isRemove ? {groupId:group.id,expense:prefill} : null;
   openForm=form;$('error').textContent='';const fields=$('fields');fields.replaceChildren();
-  $('save-entry').hidden=false;$('save-entry').className='button '+(isRemove?'danger':'primary');
-  $('dialog-cancel').hidden=!isRemove;
+  $('save-entry').hidden=false;$('save-entry').className='button '+(isRemove||isLeave?'danger':'primary');
+  $('dialog-cancel').hidden=!isRemove&&!isLeave;
+  $('dialog-cancel').textContent=isLeave?'Stay in group':'Keep expense';
   const amount=field('Amount (PKR)',input('amount','text',{inputMode:'decimal',placeholder:'0.00',maxLength:11,value:isEdit?(prefill.amount/100).toFixed(2):''}));
   if(form==='group'){
     $('dialog-title').textContent='Create a group';$('save-entry').textContent='Create group';
@@ -329,22 +355,34 @@ function startForm(form,prefill='') {
   }else if(form==='invite'){
     $('dialog-title').textContent='Invite a member';$('save-entry').textContent='Generate invitation';
     fields.append(el('p','Create a link for one person. It expires after seven days or after they join.','muted'));
+  }else if(isLeave){
+    $('dialog-title').textContent='Leave this group?';$('save-entry').textContent='Leave group';
+    fields.append(el('p','“'+leaveDraft.name+'” will disappear from your workspace. Your expenses, balances and payment history will be kept. If you rejoin with a valid invitation and the same account, you’ll see that history again.'));
+    if(leaveDraft.owner){
+      const successors=activeMembers().filter(p=>p.id!==actor);
+      if(!successors.length){
+        fields.append(el('p','You’re the only active member. Invite someone to join before you can pass ownership and leave.','muted'));
+        $('save-entry').hidden=true;
+      }else{
+        fields.append(field('Transfer ownership to',select('successor',[['','Choose a member'],...successors.map(p=>[p.id,p.name])])),el('p','The new owner will manage invitations. If you rejoin later, you’ll rejoin as a member.','muted'));
+      }
+    }
   }else if(isRemove){
     $('dialog-title').textContent='Remove expense?';$('save-entry').textContent='Remove expense';
     fields.append(el('p','“'+prefill.title+'” will be removed from this group. Its month’s balances will be recalculated. This cannot be undone.'));
   }else if(form==='expense' || isEdit){
     $('dialog-title').textContent=isEdit?'Edit expense':'Add an expense';$('save-entry').textContent=isEdit?'Save changes':'Save expense';
     const split=el('fieldset');split.append(el('legend','Share with'));
-    for(const p of group.members){const label=el('label');label.append(input('share','checkbox',{required:false,checked:!isEdit||prefill.participants.includes(p.id),value:p.id}),document.createTextNode(p.name));split.append(label);}
+    for(const p of group.members.filter(p=>p.active!==false || isEdit&&prefill.participants.includes(p.id))){const label=el('label');label.append(input('share','checkbox',{required:false,checked:!isEdit||prefill.participants.includes(p.id),value:p.id}),document.createTextNode(p.name+(p.active===false?' (former member)':'')));split.append(label);}
     const categoryField=select('category',Object.keys(category).map(c=>[c,c]));
     if(isEdit)categoryField.value=prefill.category;
     fields.append(field('Expense name',input('title','text',{maxLength:80,value:isEdit?prefill.title:''})),amount,field('Category',categoryField),field('Expense date',input('date','date',{value:isEdit?prefill.date:month===current?iso(today):month+'-01',min:'2000-01-01',max:'2100-12-31'})),split);
   }else{
-    if(group.members.length<2)return;
+    if(activeMembers().length<2)return;
     $('dialog-title').textContent='Record a payment';$('save-entry').textContent='Send for confirmation';
-    fields.append(field('Recipient',select('to',group.members.filter(p=>p.id!==actor).map(p=>[p.id,p.name]))),amount,field('Payment method',select('method',[['Cash','Cash'],['Online','Online']])),el('p','Applies to '+monthFormat.format(new Date(month+'-01'))+' only.','muted'));
+    fields.append(field('Recipient',select('to',activeMembers().filter(p=>p.id!==actor).map(p=>[p.id,p.name]))),amount,field('Payment method',select('method',[['Cash','Cash'],['Online','Online']])),el('p','Applies to '+monthFormat.format(new Date(month+'-01'))+' only.','muted'));
   }$('dialog').showModal();
-  if(isRemove)$('dialog-cancel').focus();
+  if(isRemove||isLeave)$('dialog-cancel').focus();
 }
 async function updateExpense(action,data,period) {
   if (!expenseDraft || expenseDraft.groupId!==group.id || expenseDraft.expense.payer!==actor) throw new Error('Open this expense from the active group.');
@@ -368,7 +406,17 @@ $('entry-form').addEventListener('submit',async event=>{
     }else if(openForm==='join'){
       let code=String(data.get('invite')).trim();
       if(!/^[a-f0-9]{64}$/i.test(code)) {try {code=new URLSearchParams(new URL(code).hash.slice(1)).get('invite')??'';}catch{code='';}}
-      const result=await request('join',{code});sessionStorage.removeItem('splitgrove-invite');await loadGroups(result.group_id);announce('You joined the group.');
+      const result=await request('join',{code});sessionStorage.removeItem('splitgrove-invite');await loadGroups(result.group_id);announce(result.rejoined?'You rejoined the group. Your history is available again.':'You joined the group.');
+    }else if(openForm==='leave'){
+      const target=leaveDraft, successor=data.get('successor');
+      if(!target || target.id!==group.id) throw new Error('Open Leave group from the active group.');
+      if(target.owner && !activeMembers().some(p=>p.id===successor && p.id!==actor)) throw new Error('Choose an active member to take over.');
+      await request('leave',{group_id:target.id,...(target.owner?{successor}:{})});
+      $('dialog').close();leaveDraft=null;expenseDraft=null;
+      groups=groups.filter(g=>g.id!==target.id);group=emptyGroup();render();
+      try{await loadGroups();announce('You left '+target.name+'.');}
+      catch{announce('You left '+target.name+'. Refresh to see your remaining groups.');}
+      $('main').focus();return;
     }else if(openForm==='invite'){
       const {code}=await request('invite',{group_id:group.id});
       const link=new URL(location.pathname,location.origin);link.hash='invite='+code;
@@ -380,7 +428,7 @@ $('entry-form').addEventListener('submit',async event=>{
     }else if(openForm==='expense' || openForm==='edit-expense'){
       const title=String(data.get('title')).trim(), participants=data.getAll('share'), date=data.get('date');
       if(!title||!participants.length)throw new Error('Enter a name and choose at least one participant.');
-      if(participants.some(person=>!member(person))||!Object.hasOwn(category,data.get('category'))||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('Check the category, date and participants.');
+      if(participants.some(person=>!member(person)||(member(person).active===false&&!expenseDraft?.expense.participants.includes(person)))||!Object.hasOwn(category,data.get('category'))||!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error('Check the category, date and participants.');
       const expense={title,amount:parseAmount(data.get('amount')),category:data.get('category'),participants,date};
       if(expense.amount>1000000000)throw new Error('Enter an amount of up to PKR 10,000,000.');
       if(openForm==='edit-expense'){
@@ -389,7 +437,7 @@ $('entry-form').addEventListener('submit',async event=>{
       }
       await request('expense',{group_id:group.id,...expense});await selectGroup(group.id,date.slice(0,7));announce('Expense saved.');
     }else{
-      const to=data.get('to'),method=data.get('method');if(to===actor||!member(to)||!['Cash','Online'].includes(method))throw new Error('Choose a recipient and payment method.');
+      const to=data.get('to'),method=data.get('method');if(to===actor||!activeMembers().some(p=>p.id===to)||!['Cash','Online'].includes(method))throw new Error('Choose a recipient and payment method.');
       const amount=parseAmount(data.get('amount'));
       if(amount>1000000000)throw new Error('Enter an amount of up to PKR 10,000,000.');
       await request('payment',{group_id:group.id,recipient:to,amount,method,month});await selectGroup(group.id);

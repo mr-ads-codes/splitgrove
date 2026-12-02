@@ -69,18 +69,22 @@ function node(tag) {
   };
 }
 
-async function load(initialView = '#overview', noGroups = false, feedbackFailure = false) {
+async function load(initialView = '#overview', noGroups = false, feedbackFailure = false, membership = {}) {
   const nodes=new Map(), calls=[], listeners={}, downloads=[], exported=[];
   const $=id=>{if(!nodes.has(id))nodes.set(id,node(id));return nodes.get(id);};
+  const buttons=Object.entries({'leave-group':'leave','mobile-leave':'leave','join-group-test':'join','add-expense-test':'expense'}).map(([id,action])=>{
+    const button=$(id);button.dataset.open=action;return button;
+  });
   $('history-period').value='month';
   const location={hash:initialView};
   const DateMock=class extends Date { constructor(...args){super(...(args.length?args:[now.valueOf()]));} };
   const body=node('body');
   body.append=link=>{link.click=()=>downloads.push({href:link.href,name:link.download});};
   const globals={...history,...ledger,window:{addEventListener:(name,cb)=>listeners[name]=cb},location,
-    document:{body,getElementById:$,querySelector:$,querySelectorAll:()=>[],createElement:node,createTextNode:text=>text,
+    document:{body,getElementById:$,querySelector:$,querySelectorAll:selector=>selector==='[data-open]'?buttons:[],createElement:node,createTextNode:text=>text,
       createDocumentFragment:()=>node('fragment'),createElementNS:(_ns,tag)=>node(tag)},
-    Date:DateMock,Intl,Option:class{},setTimeout:()=>0,clearTimeout:()=>{},Blob,
+    Date:DateMock,Intl,Option:class{constructor(label,value){Object.assign(this,{label,value});}},setTimeout:()=>0,clearTimeout:()=>{},Blob,
+    sessionStorage:{removeItem(){}},
     URL:{createObjectURL:blob=>blob,revokeObjectURL:()=>{}}
   };
   globals.expenseStatementPdf=args=>{
@@ -90,7 +94,9 @@ async function load(initialView = '#overview', noGroups = false, feedbackFailure
   const activate=runInNewContext(appSource+'\nactivateLedger',globals);
   let expenses = Array.from({length:10},(_,i)=>sample('2026-12-'+String(i+1).padStart(2,'0'),'December '+(i+1),i===9?'b':'a'));
   const older = Array.from({length:30},(_,i)=>sample('2026-11-'+String(i+1).padStart(2,'0'),'November '+(i+1)));
-  const people=[{id:'a',name:'Ali',initials:'AL'},{id:'b',name:'Noor',initials:'NO'}];
+  const people=membership.people??[{id:'a',name:'Ali',initials:'AL'},{id:'b',name:'Noor',initials:'NO'}];
+  let availableGroups=noGroups?[]:[{id:'group-a',name:'Shared home',owner:true},{id:'group-b',name:'Other home',owner:false}];
+  if (membership.member) availableGroups[0].owner=false;
   const rpc=async (endpoint,input)=>{
     const {p_action,p_data}=input;
     calls.push({...input,endpoint});
@@ -102,10 +108,12 @@ async function load(initialView = '#overview', noGroups = false, feedbackFailure
         : expenses.map(row=>row.id===p_data.id ? {...row,...p_data} : row);
       return {data:{id:p_data.id}};
     }
-    if (p_action==='groups') return {data:{viewer:'a',username:'Ali',groups:noGroups?[]:[{id:'group-a',name:'Shared home',owner:true},{id:'group-b',name:'Other home',owner:false}]}};
+    if (p_action==='groups') return {data:{viewer:'a',username:'Ali',groups:[...availableGroups]}};
+    if (p_action==='leave') {availableGroups=availableGroups.filter(g=>g.id!==p_data.group_id);return {data:{group_id:p_data.group_id}};}
+    if (p_action==='join') {availableGroups.push({id:'group-a',name:'Shared home',owner:false});return {data:{group_id:'group-a',rejoined:true}};}
     if (p_data.group_id==='group-b') return {data:{members:people,expenses:[],settlements:[]}};
     if (p_data.month==='2026-10') return {error:{code:'test_network_failure'}};
-    return {data:{members:people,expenses:p_data.month==='2026-12'?expenses:p_data.month==='2026-11'?older:[],settlements:[]}};
+    return {data:{members:people,history_start:membership.earliest,expenses:p_data.month==='2026-12'?expenses:p_data.month==='2026-11'?older:p_data.month===membership.earliest?[sample(membership.earliest+'-01','Early rent')]:[],settlements:[]}};
   };
   globals.FormData=class {constructor(target){return target.data;}};
   await activate({rpc});
@@ -263,4 +271,54 @@ test('a download is not offered for an incomplete period or when switching group
   assert.equal(app.downloads.length,0);
   assert.equal(app.$('download-statement').disabled,true);
   assert.match(app.$('history-summary').textContent,/No expenses/);
+});
+
+test('a member can cancel or leave from the mobile menu and later rejoin the same history',async()=>{
+  const app=await load('#expenses',false,false,{member:true,earliest:'2023-01'});
+  assert.equal(app.$('leave-group').hidden,false);
+  app.click('mobile-menu-open');
+  app.click('mobile-leave');
+  assert.equal(app.$('mobile-menu').open,false);
+  assert.match(app.$('dialog-title').textContent,/Leave this group/);
+  app.click('dialog-cancel');
+  assert.equal(app.calls.some(x=>x.p_action==='leave'),false);
+  app.click('leave-group');
+  await app.submit({});
+  const leave=app.calls.find(x=>x.p_action==='leave');
+  assert.equal(leave.p_data.group_id,'group-a');
+  assert.equal('successor' in leave.p_data,false);
+  assert.equal(app.$('group-name').textContent,'Other home');
+  assert.equal(app.$('group').children.some(x=>x.value==='group-a'),false);
+  assert.match(app.$('history-summary').textContent,/No expenses/);
+
+  app.click('join-group-test');
+  await app.submit({invite:'a'.repeat(64)});
+  assert.match(app.$('status').textContent,/history is available again/);
+  assert.equal(app.$('group-name').textContent,'Shared home');
+  assert.ok(app.$('history-month').children.some(x=>x.value==='2023-01'));
+  app.change('history-month','2023-01');
+  await setImmediate();
+  assert.ok(app.$('history-month').children.some(x=>x.value==='2023-02'));
+  assert.match(JSON.stringify(app.$('history-list').children),/Early rent/);
+});
+
+test('only an active member can take over ownership before the owner leaves',async()=>{
+  const people=[{id:'a',name:'Ali',initials:'AL'},{id:'b',name:'Noor',initials:'NO',active:false},{id:'c',name:'Rana',initials:'RA'}];
+  const app=await load('#overview',false,false,{people});
+  assert.match(app.$('group-info').textContent,/2 members/);
+  app.click('add-expense-test');
+  assert.deepEqual(app.$('fields').children.at(-1).children.slice(1).map(x=>x.children[0].value),['a','c']);
+  app.click('close-dialog');
+  app.click('leave-group');
+  const successors=app.$('fields').children[1].children[0].children;
+  assert.deepEqual(successors.map(x=>x.value),['','c']);
+  await app.submit({successor:'b'});
+  assert.equal(app.calls.some(x=>x.p_action==='leave'),false);
+  await app.submit({successor:'c'});
+  assert.equal(app.calls.find(x=>x.p_action==='leave').p_data.successor,'c');
+
+  const solo=await load('#overview',false,false,{people:people.slice(0,2)});
+  solo.click('leave-group');
+  assert.equal(solo.$('save-entry').hidden,true);
+  assert.match(solo.$('fields').children[1].textContent,/only active member/);
 });

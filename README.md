@@ -2,6 +2,10 @@
 
 This is the browser app for [Splitgrove](https://mr-ads-codes.github.io/splitgrove/), hosted on GitHub Pages. The repository also includes related migrations and tests; no production rows or deployment credentials belong here.
 
+## Leaving and rejoining a group
+
+Choose **Leave group** from the desktop group actions or the mobile workspace menu. Leaving removes access without deleting expenses, balances, or settlements. Former members cannot be added to new expense splits or payment requests. To regain access and see the same ledger history, accept a valid invitation for that group using the same account. An owner must select an active member to take over before leaving; if they return, they return as a member.
+
 ## Reviewing feedback
 
 Signed-in members with verified email can use **Feedback** on desktop or **Complaints & suggestions** in the mobile workspace menu. The app returns a reference number for each saved submission.

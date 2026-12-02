@@ -44,10 +44,12 @@ test('public signup shows its real fields and posts to Supabase with a canonical
   const app=await load('?view=signup');
   assert.equal(app.$('auth-submit').disabled,false);
   assert.equal(app.$('auth-fields').children.length,4);
-  const password='fake-password-only';
+  assert.match(app.$('auth-intro').textContent,/at least 6 characters/);
+  const password='xM7!eL';
   await app.submit({username:'Example_One',email:'one@example.test',password,confirmation:password});
   const [,request]=app.calls.find(([name])=>name==='signUp');
   assert.equal(request.email,'one@example.test');
+  assert.equal(request.password,password);
   assert.equal(request.options.data.username,'example_one');
   assert.equal(request.options.emailRedirectTo,'https://mr-ads-codes.github.io/splitgrove/?view=verify');
   assert.match(app.$('auth-status').textContent,/Verify email/);
@@ -71,11 +73,24 @@ test('recovery continues only after a click and then allows a new password',asyn
   assert.deepEqual(app.calls,[['verifyOtp',{token_hash:'example',type:'recovery'}]]);
   assert.equal(app.$('account-title').textContent,'Choose a new password');
   assert.equal(app.storage.get('splitgrove-password-recovery'),'1');
-  const password='fake-new-password';
+  assert.match(app.$('auth-intro').textContent,/at least 6 characters/);
+  const password='tK2!rL';
   await app.submit({password,confirmation:password});
   assert.deepEqual(app.calls.slice(1),[['updateUser',{password}],['signOut',{scope:'global'}]]);
   assert.equal(app.storage.size,0);
   assert.match(app.$('auth-status').textContent,/Password updated/);
+});
+
+test('signup and reset reject passwords shorter than six characters without calling Auth',async()=>{
+  const signup=await load('?view=signup');
+  const reset=await load('?view=recovery#token_hash=example');
+  await reset.submit();
+  const password='e4!Tk';
+  await signup.submit({username:'example_one',email:'one@example.test',password,confirmation:password});
+  await reset.submit({password,confirmation:password});
+  assert.equal(signup.calls.some(([name])=>name==='signUp'),false);
+  assert.equal(reset.calls.some(([name])=>name==='updateUser'),false);
+  for(const app of [signup,reset]) assert.match(app.$('auth-error').textContent,/at least 6 characters/);
 });
 
 test('an expired link leads directly to the public request-a-new-link form',async()=>{

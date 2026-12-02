@@ -5,6 +5,8 @@ import { activateLedger } from './app.mjs';
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const fragment = new URLSearchParams(location.hash.slice(1));
+const minPasswordLength = 6;
+const passwordHint = `Use at least ${minPasswordLength} characters.`;
 {
   const configured = hasAuthConfig(authConfig);
   const incomingInvite = fragment.get('invite');
@@ -14,12 +16,12 @@ const fragment = new URLSearchParams(location.hash.slice(1));
   }
   const screen = {
     signin: ['Welcome back','Sign in with your username or email.','Sign in'],
-    signup: ['Create an account','Use Gmail or another email address. We’ll send a link to activate your account.','Create account'],
+    signup: ['Create an account','We’ll send a link to activate your account. '+passwordHint,'Create account'],
     forgot: ['Reset your password','Enter the email address you used to sign up.','Send reset link'],
     resend: ['Resend activation link','Enter the email address you used to sign up.','Send activation link'],
     verify: ['Verify your email','Confirm this email address to activate your Splitgrove account.','Verify email'],
     recovery: ['Reset your password','Continue to choose a new password for your Splitgrove account.','Continue to reset'],
-    reset: ['Choose a new password','Use at least 12 characters.','Update password'],
+    reset: ['Choose a new password',passwordHint,'Update password'],
     home: ['You’re signed in','Your account is active. If the ledger is unavailable, refresh to try loading it again.','Sign out']
   };
   const initialView = query.get('view');
@@ -80,8 +82,8 @@ const fragment = new URLSearchParams(location.hash.slice(1));
     if (view === 'signup') field('Username','username','text','username',{minLength:3,maxLength:24,pattern:'[A-Za-z0-9_]{3,24}',title:'Use 3–24 letters, numbers or underscores.',autocapitalize:'none',spellcheck:false});
     if (['signup','forgot','resend'].includes(view)) field('Email address','email','email','email',{maxLength:254,placeholder:'you@gmail.com',autocapitalize:'none',spellcheck:false});
     if (['signin','signup','reset'].includes(view)) {
-      field(view === 'reset' ? 'New password' : 'Password','password','password',view === 'signin' ? 'current-password' : 'new-password',{minLength:view === 'signin' ? 0 : 12,maxLength:72});
-      if (view === 'signup' || view === 'reset') field('Confirm password','confirmation','password','new-password',{minLength:12,maxLength:72});
+      field(view === 'reset' ? 'New password' : 'Password','password','password',view === 'signin' ? 'current-password' : 'new-password',{minLength:view === 'signin' ? 0 : minPasswordLength,maxLength:72});
+      if (view === 'signup' || view === 'reset') field('Confirm password','confirmation','password','new-password',{minLength:minPasswordLength,maxLength:72});
     }
     const links = view === 'signin' ? [['signup','Create an account'],['forgot','Forgot password?'],['resend','Resend activation link']]
       : view === 'verify' ? [['resend','Get a new activation link'],['signin','Back to sign in']]
@@ -165,6 +167,7 @@ const fragment = new URLSearchParams(location.hash.slice(1));
     message(''); busy = true; $('auth-submit').disabled = true; $('auth-form').setAttribute('aria-busy','true');
     try {
       if (['signup','reset'].includes(pending)) {
+        if (password.length < minPasswordLength) throw new Error(passwordHint);
         if (new TextEncoder().encode(password).length > 72) throw new Error('Use a shorter password with fewer multibyte characters.');
         if (password !== data.get('confirmation')) throw new Error('The two passwords don’t match.');
       }

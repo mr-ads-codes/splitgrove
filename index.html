@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="styles.css?v=5">
   <link rel="stylesheet" href="auth.css">
   <link rel="stylesheet" href="mobile.css?v=1">
-  <script type="module" src="auth.mjs?v=6"></script>
+  <script type="module" src="auth.mjs?v=7"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -124,7 +124,11 @@
             <ol class="rows" id="expense-list"></ol>
             <a href="#expenses" class="button outline expense-history-link">View expense history</a>
           </section>
-          <section class="card panel" id="balances" tabindex="-1" aria-labelledby="balances-heading"><header class="section-head"><div><span class="eyebrow">Members</span><h2 id="balances-heading">Group balances</h2></div></header><ul class="rows" id="balance-list"></ul></section>
+          <section class="card panel" aria-labelledby="member-balances-heading">
+            <header class="section-head"><div><span class="eyebrow">Members</span><h2 id="member-balances-heading">Group balances</h2></div></header>
+            <ul class="rows" id="balance-list"></ul>
+            <a href="#balances" class="button outline expense-history-link">View group balances</a>
+          </section>
         </div>
         <section class="card panel" id="expenses" tabindex="-1" aria-labelledby="expenses-heading" hidden>
           <header class="section-head">
@@ -149,6 +153,13 @@
           <button class="button outline" id="retry-history" type="button" hidden>Retry loading expenses</button>
           <ol class="history-list" id="history-list" aria-label="Expense entries"></ol>
           <button class="button outline" id="more-expenses" type="button" hidden>Show more expenses</button>
+        </section>
+        <section class="card panel" id="balances" tabindex="-1" aria-labelledby="balances-heading" hidden>
+          <header class="section-head"><div><span class="eyebrow">Members</span><h2 id="balances-heading">Group balances</h2></div></header>
+          <div class="history-controls settlement-controls">
+            <label>Ledger month <select id="balances-month"></select></label>
+          </div>
+          <ul class="rows" id="balances-page-list"></ul>
         </section>
         <section class="card panel" id="settlements" tabindex="-1" aria-labelledby="settlements-heading" hidden>
           <header class="section-head"><div><span class="eyebrow">Payment requests</span><h2 id="settlements-heading">Settlements</h2></div></header>

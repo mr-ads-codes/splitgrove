@@ -85,7 +85,7 @@ for (const nav of document.querySelectorAll('[data-navigation]')) {
 function navState(event) {
   const anchor = location.hash.slice(1);
   const [view,label] = views.find(([value])=>value===anchor) ?? views[0];
-  const separate = ['expenses','settlements'].includes(activeView) || ['expenses','settlements'].includes(view);
+  const changed = view !== activeView;
   activeView = view;
   $('crumb').textContent=label;
   $('mobile-view-label').textContent=label;
@@ -93,7 +93,7 @@ function navState(event) {
     if(link.dataset.view===view) link.setAttribute('aria-current','location'); else link.removeAttribute('aria-current');
   }
   displayLedgerView();
-  if (event && separate && group.id && !$('ledger-shell').hidden) $(view)?.focus();
+  if (event && changed && group.id && !$('ledger-shell').hidden) $(view)?.focus();
 }
 window.addEventListener('hashchange',navState);
 const months = Array.from({length:24},(_,i)=>iso(new Date(today.getFullYear(),today.getMonth()-i,1)).slice(0,7));
@@ -109,13 +109,11 @@ function entries(listId,data,empty,add) {
   if(!data.length) list.append(el('li',empty,'empty')); else for(const entry of data) add(list,entry);
 }
 function displayLedgerView() {
-  const historyVisible = Boolean(group.id) && activeView === 'expenses';
-  const settlementsVisible = Boolean(group.id) && activeView === 'settlements';
-  $('month-summary').hidden = !group.id || historyVisible || settlementsVisible;
-  $('ledger-details').hidden = !group.id || historyVisible || settlementsVisible;
-  $('expenses').hidden = !historyVisible;
-  $('settlements').hidden = !settlementsVisible;
-  if (historyVisible) renderHistory();
+  const overviewVisible = Boolean(group.id) && activeView === 'overview';
+  $('month-summary').hidden = !overviewVisible;
+  $('ledger-details').hidden = !overviewVisible;
+  for (const page of ['expenses','balances','settlements']) $(page).hidden = !group.id || activeView !== page;
+  if (!$('expenses').hidden) renderHistory();
 }
 function detailPair(label, detail) {
   const node = el('div');
@@ -211,6 +209,12 @@ async function downloadStatement() {
     button.disabled=!historyState?.rows?.length || historyState?.group!==group;
   }
 }
+function renderMemberBalances(listId, balances) {
+  entries(listId,group.members,'No members.',(list,p)=>{
+    const amount=balances.get(p.id);
+    row(list,{mark:p.initials,title:p.name+(p.id===actor?' (you)':''),details:amount>0?'Is owed':amount<0?'Owes the group':'Settled',amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});
+  });
+}
 function render() {
   const {balances,expenses,settlements,spending}=ledger(group,month), value=balances.get(actor);
   const absent=!group.id;
@@ -228,7 +232,7 @@ function render() {
   for (const select of [$('group'),$('mobile-group')]){options(select,groups.map(g=>[g.id,g.name]),group.id);select.disabled=absent;}
   if(absent){historyState=null;displayLedgerView();return;}
   const dates=[...new Set([...months,month])].sort().reverse();
-  for (const node of [$('month'),$('history-month'),$('settlement-month')]) options(node,dates.map(key=>[key,monthLabel(key)]),month);
+  for (const id of ['month','history-month','balances-month','settlement-month']) options($(id),dates.map(key=>[key,monthLabel(key)]),month);
   displayLedgerView();
   $('balance-total').textContent=fmtMoney(Math.abs(value));
   $('balance-caption').textContent=value>0?'The group owes you':value<0?'You owe the group':'You’re settled up for this month';
@@ -240,7 +244,7 @@ function render() {
     const li=row(list,{mark:category[e.category],title:e.title,details:dateFormat.format(new Date(e.date))+' · '+memberLabel(e.payer)+' · '+e.participants.length+' sharing',amount:fmtMoney(e.amount)});
     expenseActions(li,e);
   });
-  entries('balance-list',group.members,'No members.',(list,p)=>{const amount=balances.get(p.id);row(list,{mark:p.initials,title:p.name+(p.id===actor?' (you)':''),details:amount>0?'Is owed':amount<0?'Owes the group':'Settled',amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});});
+  for (const id of ['balance-list','balances-page-list']) renderMemberBalances(id,balances);
   entries('settlement-list',[...settlements].reverse(),'No settlement requests this month.',(list,s)=>{
     const label={pending:'Awaiting confirmation',confirmed:'Confirmed',declined:'Declined'}[s.status];
     const li=row(list,{mark:'wallet',title:member(s.from).name+' → '+member(s.to).name,details:s.method+' · '+label,amount:fmtMoney(s.amount),tone:s.status==='pending'?'pending':''});
@@ -357,7 +361,7 @@ for(const node of [$('group'),$('mobile-group')]) node.addEventListener('change'
   if(!live||busy){render();return;}
   const next=event.target.value;void guard(()=>selectGroup(next));
 });
-for(const node of [$('month'),$('history-month'),$('settlement-month')]) node.addEventListener('change',event=>{
+for(const node of [$('month'),$('history-month'),$('balances-month'),$('settlement-month')]) node.addEventListener('change',event=>{
   if(!live||busy){render();return;}const next=event.target.value;void guard(()=>selectGroup(group.id,next));
 });
 $('history-period').addEventListener('change',displayLedgerView);

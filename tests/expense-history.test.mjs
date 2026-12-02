@@ -153,6 +153,28 @@ test('Settlements has its own route and does not show on Overview or Expenses',a
   assert.equal(app.$('settlements').hidden,true);
 });
 
+test('Balances shows only member balances; Overview still shows all three summary areas',async()=>{
+  const app=await load('#balances');
+  assert.equal(app.$('balances').hidden,false);
+  for(const id of ['expenses','settlements','month-summary','ledger-details']) assert.equal(app.$(id).hidden,true,id);
+  const values = id => app.$(id).children.map(row=>row.children[2].textContent);
+  assert.deepEqual(values('balances-page-list'),values('balance-list'));
+  const december=values('balances-page-list');
+  app.change('balances-month','2026-11');
+  await setImmediate();
+  assert.equal(app.calls.at(-1).p_data.month,'2026-11');
+  assert.notDeepEqual(values('balances-page-list'),december);
+  app.go('#overview');
+  assert.equal(app.$('month-summary').hidden,false);
+  assert.equal(app.$('ledger-details').hidden,false);
+  assert.equal(app.$('balances').hidden,true);
+  assert.deepEqual(values('balances-page-list'),values('balance-list'));
+  assert.equal(app.$('expense-list').children.length,8);
+  const empty=await load('#balances',true);
+  assert.equal(empty.$('balances').hidden,true);
+  assert.equal(empty.$('workspace-notice').hidden,false);
+});
+
 test('phone quick actions respect group state and open the workspace menu',async()=>{
   const app=await load();
   assert.equal(app.$('mobile-add-expense').hidden,false);

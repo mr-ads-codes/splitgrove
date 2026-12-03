@@ -1,0 +1,17 @@
+{
+  "appId": "io.github.mradscodes.splitgrove",
+  "appName": "Splitgrove",
+  "webDir": "www",
+  "server": {
+    "hostname": "splitgrove.localhost",
+    "androidScheme": "https",
+    "iosScheme": "capacitor",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "preferredContentMode": "mobile"
+  }
+}

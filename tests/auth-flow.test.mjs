@@ -7,6 +7,7 @@ import { authConfig } from '../auth-config.mjs';
 import * as rules from '../auth-rules.mjs';
 import * as inactivity from '../inactivity.mjs';
 import * as displayNames from '../display-name.mjs';
+import * as platform from '../platform.mjs';
 
 const source = await readFile(new URL('../auth.mjs',import.meta.url),'utf8');
 const program = source.replace(/^import (?:\{[^\n]+\}) from '[^']+';\n/gm,'')
@@ -23,8 +24,8 @@ function element() {
   };
 }
 
-async function load(suffix = '', handlers = {}, savedState = {}) {
-  const origin='https://mr-ads-codes.github.io', pathname='/splitgrove/';
+async function load(suffix = '', handlers = {}, savedState = {}, installed = false) {
+  const origin=installed?'https://splitgrove.localhost':'https://mr-ads-codes.github.io', pathname=installed?'/':'/splitgrove/';
   const location=new URL(origin+pathname+suffix);
   const nodes=new Map(), storage=new Map(Object.entries(savedState)), calls=[];
   const sessionStorage={getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
@@ -46,7 +47,8 @@ async function load(suffix = '', handlers = {}, savedState = {}) {
   }
   const submit=(data={})=>$('auth-form').listeners.submit({preventDefault(){},target:new Map(Object.entries(data))});
   await runInNewContext('(async()=>{'+program+'\n})()',{
-    ...rules, ...inactivity, ...displayNames, authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window,
+    ...rules, ...inactivity, ...displayNames, nativeApp:installed, publicAppUrl:()=>platform.publicAppUrl(location,installed),
+    authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window,
     storedSessionExpired:storage=>inactivity.storedSessionExpired(storage,now),
     createInactivityMonitor:options=>inactivity.createInactivityMonitor({...options,now:()=>now}),
     document, mockCreateClient:()=>({auth}),
@@ -83,6 +85,21 @@ test('signup rejects missing or invalid names and accepts non-Latin names',async
   assert.equal(app.calls.some(([name])=>name==='signUp'),false);
   await app.submit({...valid,display_name:'محمد علی'});
   assert.equal(app.calls.find(([name])=>name==='signUp')[1].options.data.display_name,'محمد علی');
+});
+
+test('installed app sends email verification and recovery to the public website',async()=>{
+  const signup=await load('?view=signup',{}, {},true);
+  const fields={display_name:'Test Person',username:'tester',email:'testing@example.invalid',password:'A12c4!',confirmation:'A12c4!'};
+  await signup.submit(fields);
+  assert.equal(signup.calls.find(([name])=>name==='signUp')[1].options.emailRedirectTo,'https://mr-ads-codes.github.io/splitgrove/?view=verify');
+  assert.match(signup.$('auth-status').textContent,/return to this app/);
+  let resetRedirect;
+  const reset=await load('?view=forgot',{
+    resetPasswordForEmail:(_email,options)=>{resetRedirect=options.redirectTo;return {error:null};}
+  }, {},true);
+  await reset.submit({email:fields.email});
+  assert.equal(resetRedirect,'https://mr-ads-codes.github.io/splitgrove/?view=recovery');
+  assert.match(reset.$('auth-status').textContent,/return to this app/);
 });
 
 test('activation is not redeemed on page load and removes the link after confirmation',async()=>{

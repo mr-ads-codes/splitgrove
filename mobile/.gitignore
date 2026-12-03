@@ -1,0 +1,10 @@
+node_modules/
+www/
+*.ipa
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.xcarchive
+.DS_Store
+assets/*-raster.png

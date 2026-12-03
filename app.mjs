@@ -2,6 +2,7 @@ import { parseAmount,ledger } from './ledger.mjs';
 import { historyPageSize, newestExpenses, readExpenseHistory, recentExpenseLimit, statementFilename, statementMonths } from './expense-history.mjs?v=5';
 import { expenseStatementPdf } from './expense-statement-pdf.mjs';
 import { displayNameMax, displayNameError, normalizeDisplayName } from './display-name.mjs';
+import { nativeApp, publicAppUrl, shareMobilePdf, shareMobileInvite } from './platform.mjs';
 
 const $ = id => document.getElementById(id);
 const el = (tag, content, className) => {
@@ -32,6 +33,7 @@ let activeView = 'overview', historyState = null, exportBusy = false, expenseDra
 let leaveDraft = null;
 const entryButton = name => document.querySelector('[data-open="'+name+'"]');
 const emptyNotice = 'Create a group for your shared expenses, or join one using an invitation.';
+const statementButtonLabel = nativeApp?'Share statement (PDF)':'Download statement (PDF)';
 
 async function request(action,data = {},endpoint = 'tabwoven_ledger') {
   const {data:answer,error}=await live.rpc(endpoint,{p_action:action,p_data:data});
@@ -263,15 +265,17 @@ async function downloadStatement() {
     const names = new Map(group.members.map(person=>[person.id,person.name]));
     const blob=await expenseStatementPdf({rows:state.rows,groupName:state.group.name,dates:state.dates,memberLabel:id=>names.get(id)??'Former member'});
     if (state!==historyState || state.group!==group || activeView!=='expenses' || busy) return;
+    const filename=statementFilename(group.name,state.dates,'pdf');
+    if (await shareMobilePdf(blob,filename)) return;
     const href=URL.createObjectURL(blob), link=el('a');
-    link.href=href;link.download=statementFilename(group.name,state.dates,'pdf');
+    link.href=href;link.download=filename;
     document.body.append(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(href),30000);
     announce('Expense statement download started.');
   } catch {
     if (state===historyState && activeView==='expenses') announce('Could not create the PDF statement. Please try again.');
   } finally {
-    exportBusy=false;button.textContent='Download statement (PDF)';
+    exportBusy=false;button.textContent=statementButtonLabel;
     button.disabled=!historyState?.rows?.length || historyState?.group!==group;
   }
 }
@@ -436,10 +440,16 @@ $('entry-form').addEventListener('submit',async event=>{
       $('main').focus();return;
     }else if(openForm==='invite'){
       const {code}=await request('invite',{group_id:group.id});
-      const link=new URL(location.pathname,location.origin);link.hash='invite='+code;
+      const link=publicAppUrl();link.hash='invite='+code;
       const control=input('generated','text',{value:link.href,readOnly:true,required:false});const copy=el('button','Copy invitation','button outline');copy.type='button';
       copy.onclick=async()=>{try{await navigator.clipboard.writeText(link.href);copy.textContent='Copied';}catch{control.focus();control.select();}};
-      $('fields').replaceChildren(field('One-use invitation link',control),copy,el('p','Share this link privately with the person you want to invite.','muted'));$('save-entry').hidden=true;control.focus();control.select();return;
+      const buttons=[copy];
+      if(nativeApp){
+        const share=el('button','Share invitation','button primary');share.type='button';
+        share.onclick=async()=>{try{await shareMobileInvite(link.href);}catch{announce('Could not share the invitation. You can copy its link instead.');}};
+        buttons.unshift(share);
+      }
+      $('fields').replaceChildren(field('One-use invitation link',control),...buttons,el('p','Share this link privately with the person you want to invite.','muted'));$('save-entry').hidden=true;control.focus();control.select();return;
     }else if(openForm==='remove-expense'){
       await updateExpense('remove',{},month);return;
     }else if(openForm==='expense' || openForm==='edit-expense'){
@@ -487,6 +497,7 @@ $('history-period').addEventListener('change',displayLedgerView);
 $('retry-history').addEventListener('click',()=>{historyState=null;displayLedgerView();});
 $('more-expenses').addEventListener('click',()=>{if(historyState){historyState.limit+=historyPageSize;displayLedgerView();}});
 $('download-statement').addEventListener('click',downloadStatement);
+$('download-statement').textContent=statementButtonLabel;
 for (const id of ['refresh-ledger','mobile-refresh']) $(id).addEventListener('click',()=>guard(async()=>{
   await loadGroups(group.id);
   if ($('mobile-menu').open) $('mobile-menu').close();

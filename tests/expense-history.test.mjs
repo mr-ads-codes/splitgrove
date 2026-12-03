@@ -7,6 +7,7 @@ import * as history from '../expense-history.mjs';
 import * as ledger from '../ledger.mjs';
 import { expenseStatementPdf } from '../expense-statement-pdf.mjs';
 import * as displayNames from '../display-name.mjs';
+import * as platform from '../platform.mjs';
 
 const { statementMonths, expenseStatement, statementFilename, readExpenseHistory } = history;
 const now = new Date(2026,11,2,12);
@@ -81,7 +82,7 @@ async function load(initialView = '#overview', noGroups = false, feedbackFailure
   const DateMock=class extends Date { constructor(...args){super(...(args.length?args:[now.valueOf()]));} };
   const body=node('body');
   body.append=link=>{link.click=()=>downloads.push({href:link.href,name:link.download});};
-  const globals={...history,...ledger,...displayNames,window:{addEventListener:(name,cb)=>listeners[name]=cb},location,
+  const globals={...history,...ledger,...displayNames,...platform,window:{addEventListener:(name,cb)=>listeners[name]=cb},location,
     document:{body,getElementById:$,querySelector:$,querySelectorAll:selector=>selector==='[data-open]'?buttons:[],createElement:node,createTextNode:text=>text,
       createDocumentFragment:()=>node('fragment'),createElementNS:(_ns,tag)=>node(tag)},
     Date:DateMock,Intl,Option:class{constructor(label,value){Object.assign(this,{label,value});}},setTimeout:()=>0,clearTimeout:()=>{},Blob,

@@ -3,6 +3,7 @@ import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } fr
 import { activateLedger } from './app.mjs?v=11';
 import { createInactivityMonitor, idleNoticeKey, lastActivityKey, storedSessionExpired } from './inactivity.mjs';
 import { displayNameMax, displayNameError, normalizeDisplayName } from './display-name.mjs';
+import { nativeApp, publicAppUrl } from './platform.mjs';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -44,7 +45,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
   const idle = createInactivityMonitor({window,document,storage:sessionStorage,onExpire:signOutInactive});
   if (emailLink?.code) {
     // Keep legacy PKCE codes out of the query string; use the in-memory copy.
-    history.replaceState(null,'',returnUrl(initialView)+location.hash);
+    history.replaceState(null,'',location.pathname+'?view='+initialView+location.hash);
   }
 
   function field(label, name, type, autocomplete, props = {}) {
@@ -125,7 +126,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     message('');render(next,true);
   }
   function returnUrl(kind) {
-    const url = new URL(location.pathname,location.origin);
+    const url = publicAppUrl();
     url.searchParams.set('view',kind);
     return url.href;
   }
@@ -234,12 +235,12 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
         checkEmailError(error);
         if (error) throw new Error('Could not create the account. Try a different username or check your details.');
         if (result?.session) await auth.signOut({scope:'local'});
-        next='signin';note='Check your inbox and spam folder. Open the newest Splitgrove email and select Verify email before signing in.';
+        next='signin';note='Check your inbox and spam folder. Open the newest Splitgrove email and select Verify email before signing in.'+(nativeApp?' After verifying in your browser, return to this app to sign in.':'');
       }
       if (pending === 'forgot') {
         const {error} = await auth.resetPasswordForEmail(email,{redirectTo:returnUrl('recovery')});
         checkEmailError(error,'Could not request a reset link. Check your email address and try again.');
-        next='signin';note='If an account exists for that email, a reset link will arrive. Use the newest email and check your spam folder if needed.';
+        next='signin';note='If an account exists for that email, a reset link will arrive. Use the newest email and check your spam folder if needed.'+(nativeApp?' After resetting in your browser, return to this app to sign in.':'');
       }
       if (pending === 'resend') {
         const {error}=await auth.resend({type:'signup',email,options:{emailRedirectTo:returnUrl('verify')}});

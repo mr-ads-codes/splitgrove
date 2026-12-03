@@ -1,7 +1,8 @@
 import { authConfig } from './auth-config.mjs?v=2';
 import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
-import { activateLedger } from './app.mjs?v=10';
+import { activateLedger } from './app.mjs?v=11';
 import { createInactivityMonitor, idleNoticeKey, lastActivityKey, storedSessionExpired } from './inactivity.mjs';
+import { displayNameMax, displayNameError, normalizeDisplayName } from './display-name.mjs';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -89,7 +90,10 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     updateAvailability();
     $('auth-fields').replaceChildren();
     if (view === 'signin') field('Username or email','identifier','text','username',{maxLength:254,autocapitalize:'none',spellcheck:false});
-    if (view === 'signup') field('Username','username','text','username',{minLength:3,maxLength:24,pattern:'[A-Za-z0-9_]{3,24}',title:'Use 3–24 letters, numbers or underscores.',autocapitalize:'none',spellcheck:false});
+    if (view === 'signup') {
+      field('Your name','display_name','text','name',{maxLength:displayNameMax*2,autocapitalize:'words',placeholder:'Name shown to group members'});
+      field('Username (for sign-in)','username','text','username',{minLength:3,maxLength:24,pattern:'[A-Za-z0-9_]{3,24}',title:'Use 3–24 letters, numbers or underscores.',autocapitalize:'none',spellcheck:false});
+    }
     if (['signup','forgot','resend'].includes(view)) field('Email address','email','email','email',{maxLength:254,placeholder:'you@gmail.com',autocapitalize:'none',spellcheck:false});
     if (['signin','signup','reset'].includes(view)) {
       field(view === 'reset' ? 'New password' : 'Password','password','password',view === 'signin' ? 'current-password' : 'new-password',{minLength:view === 'signin' ? 0 : minPasswordLength,maxLength:72});
@@ -224,7 +228,9 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
       if (pending === 'signup' && !usernamePattern.test(username)) throw new Error('Choose 3–24 letters, numbers or underscores for your username.');
       if (pending === 'signin') { await signIn(data.get('identifier'),password); next = 'home'; }
       if (pending === 'signup') {
-        const {data: result,error} = await auth.signUp({email,password,options:{data:{username},emailRedirectTo:returnUrl('verify')}});
+        const display_name=normalizeDisplayName(data.get('display_name'));
+        if (!display_name) throw new Error(displayNameError);
+        const {data: result,error} = await auth.signUp({email,password,options:{data:{username,display_name},emailRedirectTo:returnUrl('verify')}});
         checkEmailError(error);
         if (error) throw new Error('Could not create the account. Try a different username or check your details.');
         if (result?.session) await auth.signOut({scope:'local'});

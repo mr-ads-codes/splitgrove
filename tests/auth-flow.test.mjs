@@ -6,6 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 import { authConfig } from '../auth-config.mjs';
 import * as rules from '../auth-rules.mjs';
 import * as inactivity from '../inactivity.mjs';
+import * as displayNames from '../display-name.mjs';
 
 const source = await readFile(new URL('../auth.mjs',import.meta.url),'utf8');
 const program = source.replace(/^import (?:\{[^\n]+\}) from '[^']+';\n/gm,'')
@@ -45,7 +46,7 @@ async function load(suffix = '', handlers = {}, savedState = {}) {
   }
   const submit=(data={})=>$('auth-form').listeners.submit({preventDefault(){},target:new Map(Object.entries(data))});
   await runInNewContext('(async()=>{'+program+'\n})()',{
-    ...rules, ...inactivity, authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window,
+    ...rules, ...inactivity, ...displayNames, authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window,
     storedSessionExpired:storage=>inactivity.storedSessionExpired(storage,now),
     createInactivityMonitor:options=>inactivity.createInactivityMonitor({...options,now:()=>now}),
     document, mockCreateClient:()=>({auth}),
@@ -58,16 +59,30 @@ async function load(suffix = '', handlers = {}, savedState = {}) {
 test('public signup shows its real fields and posts to Supabase with a canonical activation URL',async()=>{
   const app=await load('?view=signup');
   assert.equal(app.$('auth-submit').disabled,false);
-  assert.equal(app.$('auth-fields').children.length,4);
+  assert.equal(app.$('auth-fields').children.length,5);
+  assert.equal(app.$('auth-fields').children[0].children[1].autocomplete,'name');
   assert.match(app.$('auth-intro').textContent,/at least 6 characters/);
   const password='xM7!eL';
-  await app.submit({username:'Example_One',email:'one@example.test',password,confirmation:password});
+  await app.submit({display_name:'  Noor   Fatima ',username:'Example_One',email:'one@example.test',password,confirmation:password});
   const [,request]=app.calls.find(([name])=>name==='signUp');
   assert.equal(request.email,'one@example.test');
   assert.equal(request.password,password);
   assert.equal(request.options.data.username,'example_one');
+  assert.equal(request.options.data.display_name,'Noor Fatima');
   assert.equal(request.options.emailRedirectTo,'https://mr-ads-codes.github.io/splitgrove/?view=verify');
   assert.match(app.$('auth-status').textContent,/Verify email/);
+});
+
+test('signup rejects missing or invalid names and accepts non-Latin names',async()=>{
+  const app=await load('?view=signup');
+  const valid={username:'other_user',email:'other@example.test',password:'e4!Tk7',confirmation:'e4!Tk7'};
+  for(const display_name of ['', 'X'.repeat(81), 'Noor\u202e']) {
+    await app.submit({...valid,display_name});
+    assert.match(app.$('auth-error').textContent,/Enter a name/);
+  }
+  assert.equal(app.calls.some(([name])=>name==='signUp'),false);
+  await app.submit({...valid,display_name:'محمد علی'});
+  assert.equal(app.calls.find(([name])=>name==='signUp')[1].options.data.display_name,'محمد علی');
 });
 
 test('activation is not redeemed on page load and removes the link after confirmation',async()=>{

@@ -15,11 +15,11 @@
   <link rel="canonical" href="https://mr-ads-codes.github.io/splitgrove/">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
   <link rel="stylesheet" href="auth.css">
   <link rel="stylesheet" href="mobile.css?v=1">
   <link rel="stylesheet" href="feedback.css?v=1">
-  <script type="module" src="auth.mjs?v=10"></script>
+  <script type="module" src="auth.mjs?v=11"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -87,7 +87,7 @@
       <label class="group-field"><span class="eyebrow">Your groups</span><select id="group" aria-label="Active group"></select></label>
       <button type="button" class="button ghost new-group" data-open="group"><svg><use href="#plus"/></svg> New group</button>
       <nav class="rail-nav" aria-label="Workspace" data-navigation></nav>
-      <div class="rail-foot"><span class="preview-label">Signed in as</span><p id="signed-in-user"></p></div>
+      <div class="rail-foot"><span class="preview-label">Signed in as</span><p id="signed-in-user" dir="auto"></p><button class="button ghost profile-button" id="edit-display-name" type="button" data-open="profile">Add your name</button></div>
     </aside>
     <main id="main" tabindex="-1">
       <header class="topbar">
@@ -228,8 +228,9 @@
     <nav class="bottom" id="mobile-dock" aria-label="Mobile workspace" data-navigation><button class="mobile-add" id="mobile-add-expense" type="button" data-open="expense" aria-label="Add expense" hidden><span class="mobile-add-mark"><svg aria-hidden="true"><use href="#plus"/></svg></span><span>Add</span></button></nav>
   </div>
   <dialog id="mobile-menu" aria-labelledby="mobile-menu-title">
-    <header class="section-head"><div><span class="eyebrow">Splitgrove</span><h2 id="mobile-menu-title">Workspace menu</h2><p id="mobile-signed-in" class="muted"></p></div><button class="icon-button" id="mobile-menu-close" aria-label="Close menu" type="button"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
+    <header class="section-head"><div><span class="eyebrow">Splitgrove</span><h2 id="mobile-menu-title">Workspace menu</h2><p id="mobile-signed-in" class="muted" dir="auto"></p></div><button class="icon-button" id="mobile-menu-close" aria-label="Close menu" type="button"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
     <div class="mobile-menu-actions">
+      <button class="button outline" type="button" id="mobile-display-name" data-open="profile">Add your name</button>
       <button class="button outline" type="button" data-open="group"><svg aria-hidden="true"><use href="#plus"/></svg> New group</button>
       <button class="button outline" type="button" data-open="join"><svg aria-hidden="true"><use href="#people"/></svg> Join group</button>
       <button class="button outline" type="button" id="mobile-invite" data-open="invite" hidden><svg aria-hidden="true"><use href="#people"/></svg> Invite member</button>

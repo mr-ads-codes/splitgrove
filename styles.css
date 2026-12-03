@@ -55,6 +55,9 @@ select{max-width:100%;appearance:none;padding-inline-end:2rem;background-image:u
 .rail-nav a[aria-current]{background:#26473a;color:#e1f5b8}
 .rail-foot{margin-top:auto;padding-top:1rem;border-top:1px solid var(--rail-line);color:var(--rail-muted)}
 .rail-foot p{font-size:.86rem;margin-top:.48rem}
+#signed-in-user,#mobile-signed-in{overflow-wrap:anywhere}
+.rail-foot .profile-button{margin-top:.38rem;justify-content:flex-start}
+#mobile-menu .section-head>div{min-width:0;flex:1}
 .preview-label,.count-pill{font-size:.79rem;font-weight:700;border-radius:2rem;padding:.25rem .55rem;background:var(--tint);color:var(--muted);white-space:nowrap}
 .rail .preview-label{background:#213b32;color:#d0e0d6}
 main{min-width:0}

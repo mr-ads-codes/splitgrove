@@ -1,6 +1,7 @@
 import { parseAmount,ledger } from './ledger.mjs';
 import { historyPageSize, newestExpenses, readExpenseHistory, recentExpenseLimit, statementFilename, statementMonths } from './expense-history.mjs?v=5';
 import { expenseStatementPdf } from './expense-statement-pdf.mjs';
+import { displayNameMax, displayNameError, normalizeDisplayName } from './display-name.mjs';
 
 const $ = id => document.getElementById(id);
 const el = (tag, content, className) => {
@@ -48,16 +49,20 @@ async function selectGroup(groupId,period = month) {
 }
 async function loadGroups(preferred) {
   const account=await request('groups');
-  actor=account.viewer;liveName=account.username;groups=account.groups;
+  actor=account.viewer;liveName=account.display_name;groups=account.groups;
+  renderAccountName();
   await selectGroup(preferred && groups.some(g=>g.id===preferred) ? preferred : groups[0]?.id);
+}
+function renderAccountName() {
+  for(const id of ['signed-in-user','mobile-signed-in']) $(id).textContent=liveName||'Name not set';
+  for(const id of ['edit-display-name','mobile-display-name']) $(id).textContent=liveName?'Edit display name':'Add your name';
 }
 export async function activateLedger(client, inviteCode, isSessionActive = () => true) {
   live=client;
   await loadGroups();
   if (!isSessionActive()) return;
   $('account').hidden=true;$('ledger-shell').hidden=false;$('ledger-skip').hidden=false;
-  $('ledger-signout').hidden=false;$('signed-in-user').textContent='@'+liveName;
-  $('mobile-signed-in').textContent='@'+liveName;
+  $('ledger-signout').hidden=false;
   if(inviteCode) startForm('join',inviteCode);
 }
 async function guard(operation) {
@@ -113,10 +118,10 @@ function ledgerMonths(earliest) {
   }
   return [...new Set([...dates,month])].sort().reverse();
 }
-function row(list,{mark,title,details,amount,tone}) {
+function row(list,{mark,initials,title,details,amount,tone}) {
   const li=el('li'), graphic=el('span',null,'avatar'), copy=el('div',null,'row-text');
   graphic.setAttribute('aria-hidden','true');
-  if (mark.length <= 2) graphic.textContent=mark; else graphic.append(icon(mark));
+  if (initials) graphic.textContent=initials; else graphic.append(icon(mark));
   copy.append(el('strong',title),el('small',details));
   li.append(graphic,copy,el('strong',amount,'money '+(tone??'')));list.append(li);return li;
 }
@@ -274,7 +279,7 @@ function renderMemberBalances(listId, balances) {
   entries(listId,group.members.filter(p=>p.active!==false || balances.get(p.id)!==0),'No members.',(list,p)=>{
     const amount=balances.get(p.id);
     const note=p.active===false?' · Former member':'';
-    row(list,{mark:p.initials,title:p.name+(p.id===actor?' (you)':''),details:(amount>0?'Is owed':amount<0?'Owes the group':'Settled')+note,amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});
+    row(list,{initials:p.initials||'M',title:p.name+(p.id===actor?' (you)':''),details:(amount>0?'Is owed':amount<0?'Owes the group':'Settled')+note,amount:fmtMoney(Math.abs(amount)),tone:amount>0?'positive':amount<0?'negative':''});
   });
 }
 function render() {
@@ -349,6 +354,11 @@ function startForm(form,prefill='') {
   if(form==='group'){
     $('dialog-title').textContent='Create a group';$('save-entry').textContent='Create group';
     fields.append(field('Group name',input('title','text',{maxLength:64})),el('p','You’ll be the group owner and can invite people to join.','muted'));
+  }else if(form==='profile'){
+    $('dialog-title').textContent=liveName?'Edit display name':'Add your name';
+    $('save-entry').textContent='Save name';
+    fields.append(field('Your name',input('display_name','text',{maxLength:displayNameMax*2,autocomplete:'name',autocapitalize:'words',value:liveName||''})),
+      el('p','This is the name people in your groups will see on balances, expenses and statements. Your sign-in details stay the same.','muted'));
   }else if(form==='join'){
     $('dialog-title').textContent='Join a group';$('save-entry').textContent='Join group';
     fields.append(field('Invitation link or code',input('invite','text',{value:prefill,maxLength:400})),el('p','Ask the group owner for a current invitation.','muted'));
@@ -403,6 +413,13 @@ $('entry-form').addEventListener('submit',async event=>{
     if(openForm==='group'){
       const name=String(data.get('title')).trim();if(!name)throw new Error('Enter a group name.');
       const result=await request('create_group',{name});await loadGroups(result.group_id);announce('Group created.');
+    }else if(openForm==='profile'){
+      const display_name=normalizeDisplayName(data.get('display_name'));
+      if(!display_name) throw new Error(displayNameError);
+      const saved=await request('set_display_name',{display_name});
+      liveName=saved.display_name;
+      group.members=group.members.map(p=>p.id===actor?{...p,name:liveName,initials:saved.initials}:p);
+      renderAccountName();announce('Your display name was saved.');
     }else if(openForm==='join'){
       let code=String(data.get('invite')).trim();
       if(!/^[a-f0-9]{64}$/i.test(code)) {try {code=new URLSearchParams(new URL(code).hash.slice(1)).get('invite')??'';}catch{code='';}}

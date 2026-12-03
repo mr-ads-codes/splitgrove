@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import * as history from '../expense-history.mjs';
 import * as ledger from '../ledger.mjs';
 import { expenseStatementPdf } from '../expense-statement-pdf.mjs';
+import * as displayNames from '../display-name.mjs';
 
 const { statementMonths, expenseStatement, statementFilename, readExpenseHistory } = history;
 const now = new Date(2026,11,2,12);
@@ -72,7 +73,7 @@ function node(tag) {
 async function load(initialView = '#overview', noGroups = false, feedbackFailure = false, membership = {}) {
   const nodes=new Map(), calls=[], listeners={}, downloads=[], exported=[];
   const $=id=>{if(!nodes.has(id))nodes.set(id,node(id));return nodes.get(id);};
-  const buttons=Object.entries({'leave-group':'leave','mobile-leave':'leave','join-group-test':'join','add-expense-test':'expense'}).map(([id,action])=>{
+  const buttons=Object.entries({'leave-group':'leave','mobile-leave':'leave','join-group-test':'join','add-expense-test':'expense','edit-display-name':'profile','mobile-display-name':'profile'}).map(([id,action])=>{
     const button=$(id);button.dataset.open=action;return button;
   });
   $('history-period').value='month';
@@ -80,7 +81,7 @@ async function load(initialView = '#overview', noGroups = false, feedbackFailure
   const DateMock=class extends Date { constructor(...args){super(...(args.length?args:[now.valueOf()]));} };
   const body=node('body');
   body.append=link=>{link.click=()=>downloads.push({href:link.href,name:link.download});};
-  const globals={...history,...ledger,window:{addEventListener:(name,cb)=>listeners[name]=cb},location,
+  const globals={...history,...ledger,...displayNames,window:{addEventListener:(name,cb)=>listeners[name]=cb},location,
     document:{body,getElementById:$,querySelector:$,querySelectorAll:selector=>selector==='[data-open]'?buttons:[],createElement:node,createTextNode:text=>text,
       createDocumentFragment:()=>node('fragment'),createElementNS:(_ns,tag)=>node(tag)},
     Date:DateMock,Intl,Option:class{constructor(label,value){Object.assign(this,{label,value});}},setTimeout:()=>0,clearTimeout:()=>{},Blob,
@@ -95,6 +96,7 @@ async function load(initialView = '#overview', noGroups = false, feedbackFailure
   let expenses = Array.from({length:10},(_,i)=>sample('2026-12-'+String(i+1).padStart(2,'0'),'December '+(i+1),i===9?'b':'a'));
   const older = Array.from({length:30},(_,i)=>sample('2026-11-'+String(i+1).padStart(2,'0'),'November '+(i+1)));
   const people=membership.people??[{id:'a',name:'Ali',initials:'AL'},{id:'b',name:'Noor',initials:'NO'}];
+  let displayName=membership.needsName?null:'Ali';
   let availableGroups=noGroups?[]:[{id:'group-a',name:'Shared home',owner:true},{id:'group-b',name:'Other home',owner:false}];
   if (membership.member) availableGroups[0].owner=false;
   const rpc=async (endpoint,input)=>{
@@ -108,7 +110,11 @@ async function load(initialView = '#overview', noGroups = false, feedbackFailure
         : expenses.map(row=>row.id===p_data.id ? {...row,...p_data} : row);
       return {data:{id:p_data.id}};
     }
-    if (p_action==='groups') return {data:{viewer:'a',username:'Ali',groups:[...availableGroups]}};
+    if (p_action==='groups') return {data:{viewer:'a',display_name:displayName,groups:[...availableGroups]}};
+    if (p_action==='set_display_name') {
+      displayName=p_data.display_name;
+      return {data:{display_name:displayName,initials:'AS'}};
+    }
     if (p_action==='leave') {availableGroups=availableGroups.filter(g=>g.id!==p_data.group_id);return {data:{group_id:p_data.group_id}};}
     if (p_action==='join') {availableGroups.push({id:'group-a',name:'Shared home',owner:false});return {data:{group_id:'group-a',rejoined:true}};}
     if (p_data.group_id==='group-b') return {data:{members:people,expenses:[],settlements:[]}};
@@ -321,4 +327,25 @@ test('only an active member can take over ownership before the owner leaves',asy
   solo.click('leave-group');
   assert.equal(solo.$('save-entry').hidden,true);
   assert.match(solo.$('fields').children[1].textContent,/only active member/);
+});
+
+test('an existing account can add its name on mobile and see it on expenses, balances and PDFs',async()=>{
+  const people=[{id:'a',name:'Member 123456',initials:'M'},{id:'b',name:'Noor Fatima',initials:'NF'}];
+  const app=await load('#expenses',false,false,{needsName:true,people});
+  assert.equal(app.$('signed-in-user').textContent,'Name not set');
+  assert.equal(app.$('edit-display-name').textContent,'Add your name');
+  app.click('mobile-menu-open');
+  app.click('mobile-display-name');
+  assert.equal(app.$('mobile-menu').open,false);
+  assert.equal(app.$('dialog-title').textContent,'Add your name');
+  await app.submit({display_name:'  Abdul   Salam  '});
+  assert.equal(app.calls.at(-1).p_data.display_name,'Abdul Salam');
+  assert.equal(app.$('signed-in-user').textContent,'Abdul Salam');
+  assert.equal(app.$('mobile-signed-in').textContent,'Abdul Salam');
+  assert.equal(app.$('edit-display-name').textContent,'Edit display name');
+  assert.match(JSON.stringify(app.$('history-list').children),/Abdul Salam, Noor Fatima/);
+  await app.click('download-statement');
+  assert.equal(app.exported[0].memberLabel('a'),'Abdul Salam');
+  app.go('#balances');
+  assert.equal(app.$('balances-page-list').children[0].children[1].children[0].textContent,'Abdul Salam (you)');
 });

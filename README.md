@@ -2,6 +2,10 @@
 
 This is the browser app for [Splitgrove](https://mr-ads-codes.github.io/splitgrove/), hosted on GitHub Pages. The repository also includes related migrations and tests; no production rows or deployment credentials belong here.
 
+## Display names
+
+New users choose a name at signup. Existing users can select **Add your name** under the desktop account name or in the mobile workspace menu. Names appear in the ledger and PDF statements, including for historical entries. Until a user sets a name, other group members see a neutral placeholder. The username remains unchanged and is used only for sign-in.
+
 ## Leaving and rejoining a group
 
 Choose **Leave group** from the desktop group actions or the mobile workspace menu. Leaving removes access without deleting expenses, balances, or settlements. Former members cannot be added to new expense splits or payment requests. To regain access and see the same ledger history, accept a valid invitation for that group using the same account. An owner must select an active member to take over before leaving; if they return, they return as a member.

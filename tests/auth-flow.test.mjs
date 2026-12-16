@@ -46,7 +46,7 @@ async function load(suffix = '', handlers = {}, savedState = {}) {
   }
   const submit=(data={})=>$('auth-form').listeners.submit({preventDefault(){},target:new Map(Object.entries(data))});
   await runInNewContext('(async()=>{'+program+'\n})()',{
-    ...rules, ...inactivity, ...displayNames, authConfig:{...authConfig,emailDeliveryEnabled:false}, location, history, sessionStorage, window,
+    ...rules, ...inactivity, ...displayNames, authConfig:{...authConfig,environment:'fixture',emailDeliveryEnabled:false}, location, history, sessionStorage, window,
     storedSessionExpired:storage=>inactivity.storedSessionExpired(storage,now),
     createInactivityMonitor:options=>inactivity.createInactivityMonitor({...options,now:()=>now}),
     document, mockCreateClient:()=>({auth}),

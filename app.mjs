@@ -423,7 +423,7 @@ $('entry-form').addEventListener('submit',async event=>{
     }else if(openForm==='join'){
       let code=String(data.get('invite')).trim();
       if(!/^[a-f0-9]{64}$/i.test(code)) {try {code=new URLSearchParams(new URL(code).hash.slice(1)).get('invite')??'';}catch{code='';}}
-      const result=await request('join',{code});sessionStorage.removeItem('splitgrove-invite');await loadGroups(result.group_id);announce(result.rejoined?'You rejoined the group. Your history is available again.':'You joined the group.');
+      const result=await request('join',{code});sessionStorage.removeItem('splitgrove-invite-testing-v1');await loadGroups(result.group_id);announce(result.rejoined?'You rejoined the group. Your history is available again.':'You joined the group.');
     }else if(openForm==='leave'){
       const target=leaveDraft, successor=data.get('successor');
       if(!target || target.id!==group.id) throw new Error('Open Leave group from the active group.');
@@ -436,7 +436,7 @@ $('entry-form').addEventListener('submit',async event=>{
       $('main').focus();return;
     }else if(openForm==='invite'){
       const {code}=await request('invite',{group_id:group.id});
-      const link=new URL(location.pathname,location.origin);link.hash='invite='+code;
+      const link=new URL(location.pathname,location.origin);link.searchParams.set('channel','testing');link.hash='invite='+code;
       const control=input('generated','text',{value:link.href,readOnly:true,required:false});const copy=el('button','Copy invitation','button outline');copy.type='button';
       copy.onclick=async()=>{try{await navigator.clipboard.writeText(link.href);copy.textContent='Copied';}catch{control.focus();control.select();}};
       $('fields').replaceChildren(field('One-use invitation link',control),copy,el('p','Share this link privately with the person you want to invite.','muted'));$('save-entry').hidden=true;control.focus();control.select();return;

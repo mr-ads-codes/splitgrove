@@ -1,0 +1,8 @@
+.stage-notice {
+  margin:0; padding:.6rem clamp(1rem,4vw,2rem);
+  display:flex; flex-wrap:wrap; justify-content:center; gap:.25rem .7rem;
+  background:#fff1bf; color:#33250d; border-bottom:1px solid #d0ac54;
+  font-size:.86rem; line-height:1.4; text-align:center;
+}
+.stage-notice strong { letter-spacing:.07em; text-transform:uppercase; }
+.stage-notice a { color:#33250d; font-weight:700; text-decoration:underline; }

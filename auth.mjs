@@ -1,23 +1,26 @@
-import { authConfig } from './auth-config.mjs?v=2';
+import { authConfig } from './auth-config.mjs?v=3';
 import { hasAuthConfig, loginIdentifier, normalizeUsername, usernamePattern } from './auth-rules.mjs';
-import { activateLedger } from './app.mjs?v=11';
+import { activateLedger } from './app.mjs?v=12';
 import { createInactivityMonitor, idleNoticeKey, lastActivityKey, storedSessionExpired } from './inactivity.mjs';
 import { displayNameMax, displayNameError, normalizeDisplayName } from './display-name.mjs';
 
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const fragment = new URLSearchParams(location.hash.slice(1));
+const testing = authConfig.environment === 'testing';
+const testEmailDisabled = testing && !authConfig.emailDeliveryEnabled;
+const inviteStorageKey = testing ? 'splitgrove-invite-testing-v1' : 'splitgrove-invite';
 const minPasswordLength = 6;
 const passwordHint = `Use at least ${minPasswordLength} characters.`;
 {
   const configured = hasAuthConfig(authConfig);
   const incomingInvite = fragment.get('invite');
   if (incomingInvite && /^[a-f0-9]{64}$/i.test(incomingInvite)) {
-    sessionStorage.setItem('splitgrove-invite',incomingInvite);
+    sessionStorage.setItem(inviteStorageKey,incomingInvite);
     history.replaceState(null,'',location.pathname+location.search);
   }
   const screen = {
-    signin: ['Welcome back','Sign in with your username or email.','Sign in'],
+    signin: ['Welcome back',testEmailDisabled ? 'Sign in with a testing account. Your live account and ledgers are on splitgrove.com.' : 'Sign in with your username or email.','Sign in'],
     signup: ['Create an account','We’ll send a link to activate your account. '+passwordHint,'Create account'],
     forgot: ['Reset your password','Enter the email address you used to sign up.','Send reset link'],
     resend: ['Resend activation link','Enter the email address you used to sign up.','Send activation link'],
@@ -26,13 +29,13 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
     reset: ['Choose a new password',passwordHint,'Update password'],
     home: ['You’re signed in','Your account is active. If the ledger is unavailable, refresh to try loading it again.','Sign out']
   };
-  const initialView = query.get('view');
+  const initialView = testEmailDisabled ? 'signin' : query.get('view');
   const callbackView = ['verify','recovery'].includes(initialView);
   let view = ['signin','signup','forgot','resend','verify','recovery'].includes(initialView) ? initialView : 'signin';
   let emailLink = callbackView ? { token:fragment.get('token_hash'), code:query.get('code') } : null;
   let backend = null, auth = null, busy = false, recoveryVerified = false;
   let connecting = configured, idleSigningOut = false;
-  const authStorageKey = 'splitgrove-portal-session-v1';
+  const authStorageKey = testing ? 'splitgrove-testing-session-v1' : 'splitgrove-portal-session-v1';
   const recoveryKey = 'splitgrove-password-recovery';
   const inactivityMessage = 'You were signed out after 30 minutes of inactivity. Please sign in again.';
   const showIdleNotice = sessionStorage.getItem(idleNoticeKey)==='1' || storedSessionExpired(sessionStorage);
@@ -99,7 +102,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
       field(view === 'reset' ? 'New password' : 'Password','password','password',view === 'signin' ? 'current-password' : 'new-password',{minLength:view === 'signin' ? 0 : minPasswordLength,maxLength:72});
       if (view === 'signup' || view === 'reset') field('Confirm password','confirmation','password','new-password',{minLength:minPasswordLength,maxLength:72});
     }
-    const links = view === 'signin' ? [['signup','Create an account'],['forgot','Forgot password?'],['resend','Resend activation link']]
+    const links = view === 'signin' ? (testEmailDisabled ? [] : [['signup','Create an account'],['forgot','Forgot password?'],['resend','Resend activation link']])
       : view === 'verify' ? [['resend','Get a new activation link'],['signin','Back to sign in']]
       : view === 'recovery' ? [['forgot','Get a new reset link'],['signin','Back to sign in']]
       : view === 'home' ? [] : [['signin','Back to sign in']];
@@ -127,6 +130,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
   function returnUrl(kind) {
     const url = new URL(location.pathname,location.origin);
     url.searchParams.set('view',kind);
+    if (testing) url.searchParams.set('channel','testing');
     return url.href;
   }
   function clearEmailLink() {
@@ -179,7 +183,7 @@ const passwordHint = `Use at least ${minPasswordLength} characters.`;
   }
   const openWorkspace = async (fresh = false) => {
     if (!idle.start({fresh})) return;
-    try { await activateLedger(backend,sessionStorage.getItem('splitgrove-invite'),idle.check); }
+    try { await activateLedger(backend,sessionStorage.getItem(inviteStorageKey),idle.check); }
     catch { if (!idleSigningOut) message('Your account is active, but the ledger could not be loaded. Please refresh or try again later.',true); }
   };
   for (const id of ['ledger-signout','mobile-signout']) $(id).addEventListener('click',async event=>{

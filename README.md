@@ -1,6 +1,8 @@
 # Splitgrove web portal
 
-This is the browser app for [Splitgrove](https://mr-ads-codes.github.io/splitgrove/), hosted on GitHub Pages. The repository also includes related migrations and tests; no production rows or deployment credentials belong here.
+This GitHub Pages branch runs the [Splitgrove testing site](https://mr-ads-codes.github.io/splitgrove/), using only the separate **Splitgrove Testing** Supabase project. The [official site](https://splitgrove.com/) and release apps use the original production project and are deployed separately. No production accounts, ledger rows, or server secrets belong here.
+
+Public registration and email delivery are not part of the testing site. Use dedicated test accounts and fabricated ledger entries. Legacy live invitation and token-hash links are routed to the official site before the testing app starts.
 
 ## Display names
 
@@ -16,7 +18,7 @@ Signed-in members with verified email can use **Feedback** on desktop or **Compl
 
 Project administrators can review submissions in Supabase **Table Editor → tabwoven_private → support_feedback**. Use the reference to locate a submission, the verified `reply_to` email to respond if needed, and `status` to track review. Keep feedback in the private schema; app users are not granted read access to it.
 
-### Feedback email notifications
+### Feedback email notifications (production only)
 
 New submissions are queued in Supabase even when the mail provider is unavailable. To activate sending, add these names in the project's **Vault** (never commit their values):
 

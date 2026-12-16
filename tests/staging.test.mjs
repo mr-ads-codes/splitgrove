@@ -18,6 +18,12 @@ test('stage links stay on Github and unrecognized values are ignored', () => {
     assert.equal(productionLinkForLegacyUrl(value),null);
   }
 });
+test('signup and reset links in older mobile apps still reach the live site', () => {
+  for (const view of ['signup','forgot','resend']) {
+    assert.equal(productionLinkForLegacyUrl(page+'?view='+view),'https://splitgrove.com/?view='+view);
+    assert.equal(productionLinkForLegacyUrl(page+'?channel=testing&view='+view),null);
+  }
+});
 test('GitHub’s production-independent config only connects to the test project', async () => {
   const index = await readFile(new URL('../index.html',import.meta.url),'utf8');
   assert.equal(authConfig.environment,'testing');

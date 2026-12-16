@@ -13,6 +13,11 @@ export function productionLinkForLegacyUrl(rawUrl) {
   const token = fragment.get('token_hash');
   const viewCode = current.searchParams.get('code');
   const invite = fragment.get('invite');
+  // Existing mobile builds use the old web address for public account tasks.
+  if (['signup','forgot','resend'].includes(view)) {
+    next.searchParams.set('view',view);
+    return next.href;
+  }
   if (['verify','recovery'].includes(view) && (opaque.test(token ?? '') || opaque.test(viewCode ?? ''))) {
     next.searchParams.set('view',view);
     if (opaque.test(token ?? '')) next.hash = new URLSearchParams({token_hash:token}).toString();

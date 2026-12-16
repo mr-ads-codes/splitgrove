@@ -1,4 +1,4 @@
-import { productionLinkForLegacyUrl } from './staging-routing.mjs';
+import { productionLinkForLegacyUrl } from './staging-routing.mjs?v=2';
 
 const destination = productionLinkForLegacyUrl(location.href);
 if (destination) location.replace(destination);

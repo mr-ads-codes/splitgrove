@@ -1,5 +1,6 @@
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { productionInviteUrl } from '../../public-links.mjs';
 
 const pdfFilePattern=/^sg-statement-(\d{13})-[0-9a-f-]+\.pdf$/;
 
@@ -31,10 +32,5 @@ export async function sharePdf(blob, filename) {
 }
 
 export async function shareInvite(url) {
-  const link=new URL(url);
-  if (link.origin!=='https://mr-ads-codes.github.io' || link.pathname!=='/splitgrove/' ||
-      !/^#invite=[0-9a-f]{64}$/.test(link.hash) || link.search || link.username || link.password) {
-    throw new Error('Invalid group invitation.');
-  }
-  await Share.share({title:'Splitgrove invitation',text:'Join my Splitgrove group:',url:link.href,dialogTitle:'Share group invitation'});
+  await Share.share({title:'Splitgrove invitation',text:'Join my Splitgrove group:',url:productionInviteUrl(url),dialogTitle:'Share group invitation'});
 }

@@ -91,14 +91,14 @@ test('installed app sends email verification and recovery to the public website'
   const signup=await load('?view=signup',{}, {},true);
   const fields={display_name:'Test Person',username:'tester',email:'testing@example.invalid',password:'A12c4!',confirmation:'A12c4!'};
   await signup.submit(fields);
-  assert.equal(signup.calls.find(([name])=>name==='signUp')[1].options.emailRedirectTo,'https://mr-ads-codes.github.io/splitgrove/?view=verify');
+  assert.equal(signup.calls.find(([name])=>name==='signUp')[1].options.emailRedirectTo,'https://splitgrove.com/?view=verify');
   assert.match(signup.$('auth-status').textContent,/return to this app/);
   let resetRedirect;
   const reset=await load('?view=forgot',{
     resetPasswordForEmail:(_email,options)=>{resetRedirect=options.redirectTo;return {error:null};}
   }, {},true);
   await reset.submit({email:fields.email});
-  assert.equal(resetRedirect,'https://mr-ads-codes.github.io/splitgrove/?view=recovery');
+  assert.equal(resetRedirect,'https://splitgrove.com/?view=recovery');
   assert.match(reset.$('auth-status').textContent,/return to this app/);
 });
 
